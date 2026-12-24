@@ -345,7 +345,8 @@ def _named(m: GoalMap, name: str) -> MapNode:
     for n in _top(m):
         if norm_name(n.name) == norm_name(name):
             return n
-    raise WikiInvalid(f"学习路径上没有「{name}」，现在的块：{'、'.join(n.name for n in _top(m))}")
+    raise WikiInvalid(f"学习路径上没有「{name}」，现在的块：{'、'.join(n.name for n in _top(m))}。"
+                      "它要是一页的标题，这里改不了：页面的先后用 reorder_path")
 
 
 def placed(m: GoalMap, name: str, position: int) -> MapReorderIn:

@@ -106,7 +106,7 @@ def resumes(state: SessionState, msg: MessageIn, data=None) -> PendingAsk | None
     if pend and pend.call.name in ("ask_rough", "ask_check") and opened is not None:
         draft = pend.pause.payload.get("draft_id") or pend.call.args.get("draft_id")
         if not draft and pend.call.name == "ask_check":
-            draft = str(pend.call.args.get("pick_id", "")).rsplit(":", 1)[0]
+            draft = str(pend.pause.payload.get("pick_id") or pend.call.args.get("pick_id") or "").rsplit(":", 1)[0]
         if draft and draft not in opened(state.info.user_id, [draft]):
             return None
     return pend
@@ -349,9 +349,12 @@ def _tool_handler(
             else:
                 pid = deps.new_id("prop")
                 change = proposal_change(deps.data, info.user_id, result.proposal)
-                draft_at = (result.proposal.kind, result.proposal.page_id, result.proposal.section_id)
-                replaced = (drafted.get(draft_at)
-                            if result.proposal.kind == "rewrite_section" else None)
+                # the same section again, or a new section of the same title: the later draft takes the
+                # place of the first (he could confirm both, and the section would be there twice)
+                draft_at = (result.proposal.kind, result.proposal.page_id,
+                            result.proposal.section_id if result.proposal.kind == "rewrite_section"
+                            else result.proposal.heading.strip())
+                replaced = drafted.get(draft_at)
                 drafted[draft_at] = pid
                 put("proposal", {
                     "proposal_id": pid, "message_id": mid,

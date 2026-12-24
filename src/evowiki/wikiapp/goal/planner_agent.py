@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from evowiki.agent.errors import Cancelled
 from evowiki.agent.loop import run_loop
 from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
+from evowiki.agent.tool_helpers import clip, fail
 from evowiki.agent.tools import Tool, ToolContext, ToolResult, ToolSpec
 from evowiki.belief.aspects import AspectKView
 from evowiki.contracts.memory import visible_memory_generation
@@ -52,11 +53,20 @@ PLANNER_SYSTEM = """你是学习规划师，按任务里的规则规划。
 NUDGE = "请调用 submit_plan 提交，不要只写文字。"
 
 
+def _checked(tool_spec: ToolSpec, args: dict[str, Any], result: Callable[[], ToolResult]) -> ToolResult:
+    """`result()`, or an error for an argument the tool does not have: left unsaid, a wrong name
+    looks like an answer to what was asked."""
+    known = tool_spec.parameters["properties"]
+    if wrong := sorted(set(args) - set(known)):
+        return fail(f"没有这个参数：{'、'.join(wrong)}。可以用：{'、'.join(known)}")
+    return result()
+
+
 class _GraphSearch:
     spec = ToolSpec(
         name="search_graph",
         description="查学习者知识图谱里和 query 相关的已有概念、掌握度和先修（最多 10 条）。",
-        parameters={"type": "object", "required": ["query"], "properties": {
+        parameters={"type": "object", "additionalProperties": False, "required": ["query"], "properties": {
             "query": {"type": "string", "description": "概念或主题"}}},
         effect="read", category="read", tier="read")
 
@@ -72,48 +82,67 @@ class _GraphSearch:
         return out
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        return _checked(self.spec, args, lambda: self._run(args))
+
+    def _run(self, args: dict[str, Any]) -> ToolResult:
         query = str(args.get("query", "")).strip()
         if not query:
             return ToolResult(content="query 不能为空", error="empty query")
         hits = related_nodes_ranked(self._state, query, embedder=self._embedder,
                                     recall_max=10, max_nodes=10)
         lines = compact_subgraph_lines(self._state, hits, mastery=self._mastery(hits))
-        return ToolResult(content="\n".join(lines) or "没有相关的已有概念。")
+        return ToolResult(content=clip("\n".join(lines), MAX_RESULT_CHARS) or "没有相关的已有概念。")
 
 
 class _SourceRead:
     spec = ToolSpec(
         name="read_source",
         description="查看本目标绑定的资料里，标题或节号含 section_query 的各节和它们的段落开头。",
-        parameters={"type": "object", "required": ["source_id"], "properties": {
+        parameters={"type": "object", "additionalProperties": False, "required": ["source_id"], "properties": {
             "source_id": {"type": "string"},
-            "section_query": {"type": "string", "description": "节号或标题里的词；不写则列出前 20 节"}}},
+            "section_query": {"type": "string", "description": "节号或标题里的词；不写则从头列出各节"},
+            "offset": {"type": "integer", "minimum": 0,
+                       "description": "从第几节接着读：上次没读完时，照结果末尾给的写"}}},
         effect="read", category="read", tier="read")
 
     def __init__(self, sources: Sequence[SourceToc]) -> None:
         self._sources = {s.source_id: s for s in sources}
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        return _checked(self.spec, args, lambda: self._run(args))
+
+    def _run(self, args: dict[str, Any]) -> ToolResult:
         toc = self._sources.get(str(args.get("source_id", "")).strip())
         if toc is None:
             return ToolResult(content="这个目标没有绑定这份资料。可用的 source_id："
                               + "、".join(self._sources), error="unauthorized source")
         q = str(args.get("section_query", "")).strip().casefold()
-        found = [s for s in toc.sections if not q or q in f"{s.label} {s.title}".casefold()][:20]
-        lines = [f"《{toc.title}》"]
-        for sec in found:
-            lines.append(f"- {sec.label} {sec.title}：{' '.join(sec.lead.split())[:160]}")
+        found = [s for s in toc.sections if not q or q in f"{s.label} {s.title}".casefold()]
+        if not found:
+            return ToolResult(content="没有匹配的章节。")
+        offset = args.get("offset") or 0
+        if not isinstance(offset, int) or not 0 <= offset < len(found):
+            return fail(f"offset 要在 0 到 {len(found) - 1} 之间")
+        text, end = f"《{toc.title[:200]}》共 {len(found)} 节", offset
+        for sec in found[offset:]:            # whole sections, as many as one result holds
+            lines = [f"- {sec.label} {sec.title}"[:200] + f"：{' '.join(sec.lead.split())[:160]}"]
             if q:
                 lines += [f"  ¶{i}: {' '.join(str(getattr(p, 'text', p)).split())[:200]}"
                           for i, p in enumerate(sec.paras[:6])]
-        return ToolResult(content="\n".join(lines) if found else "没有匹配的章节。")
+            block = "\n" + "\n".join(lines)
+            if end > offset and len(text) + len(block) > MAX_RESULT_CHARS - 60:
+                break
+            text, end = text + block, end + 1
+        if end < len(found):
+            text += f"\n（还有 {len(found) - end} 节，接着读用 offset={end}）"
+        return ToolResult(content=text)
 
 
 class _WebSearch:
     spec = ToolSpec(
         name="web_search",
         description="联网核实陌生的新主题或版本。只写公开的检索词，不带学习者的个人信息。",
-        parameters={"type": "object", "required": ["query"], "properties": {
+        parameters={"type": "object", "additionalProperties": False, "required": ["query"], "properties": {
             "query": {"type": "string"}}},
         effect="network", category="read", tier="read")
 
@@ -121,11 +150,14 @@ class _WebSearch:
         self._search = search
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        return _checked(self.spec, args, lambda: self._run(args))
+
+    def _run(self, args: dict[str, Any]) -> ToolResult:
         text = re.sub(r"<(\w+)[^>]*>.*?</\1>", " ", str(args.get("query", "")), flags=re.DOTALL)
         query = " ".join(text.split())[:MAX_WEB_QUERY_CHARS]
         if not query:
             return ToolResult(content="query 不能为空", error="empty query")
-        return ToolResult(content=self._search(query) or "没有查到公开信息。")
+        return ToolResult(content=clip(self._search(query) or "没有查到公开信息。", MAX_RESULT_CHARS))
 
 
 class _Submit[T: BaseModel]:

@@ -57,3 +57,45 @@ def test_run_guarded_lets_the_runs_own_stops_through():
             raise exc
         with pytest.raises(type(exc)):
             run_guarded(_Args, {"q": "hi"}, stop)
+
+
+class _Outline(BaseModel):
+    sections: list[str]
+
+
+class _Plan(BaseModel):
+    outline: _Outline
+
+
+def test_an_object_written_as_text_with_a_bracket_too_many_is_read():
+    """Live: the writer sent its outline so 62 times, each refused with 「要写成对象」."""
+    got = run_guarded(_Plan, {"outline": '{"sections": ["甲", "乙"]}}'}, lambda a: ToolResult(content="、".join(a.outline.sections)))
+    assert got.error is None and got.content == "甲、乙"
+
+
+def test_broken_json_text_says_where_it_breaks():
+    bad = run_guarded(_Plan, {"outline": '{"sections": ["甲" "乙"]}'}, lambda a: ToolResult(content="never"))
+    assert bad.error is not None and "outline" in bad.error and '["甲"' in bad.error and "写坏" in bad.error
+    more = run_guarded(_Plan, {"outline": '{"sections": ["甲"]} 还有一句'}, lambda a: ToolResult(content="never"))
+    assert more.error is not None
+
+
+def test_his_words_given_to_a_tool_that_does_not_check_them_are_no_error():
+    assert run_guarded(_Args, {"q": "hi", "asked": "帮我改"}, lambda a: ToolResult(content=a.q)).content == "hi"
+
+    class _Quote(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        quote: str
+
+    assert run_guarded(_Quote, {"asked": "取消吧"}, lambda a: ToolResult(content=a.quote)).content == "取消吧"
+
+
+def test_an_argument_under_another_tools_name_for_it_is_read():
+    class _Page(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        page_id: str
+        goal: str = ""
+
+    got = run_guarded(_Page, {"page": "甲", "goal_id": "乙"}, lambda a: ToolResult(content=a.page_id + a.goal))
+    assert got.content == "甲乙"
+    assert run_guarded(_Page, {"page": "甲", "page_id": "丙"}, lambda a: ToolResult(content="never")).error is not None

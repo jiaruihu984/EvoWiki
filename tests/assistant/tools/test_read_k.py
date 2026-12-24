@@ -40,3 +40,9 @@ def test_kview_failure_becomes_error(ctx):
 def test_concepts_field_is_described(aspect_k):
     props = ReadKTool(AspectKView(aspect_k, T0)).spec.parameters["properties"]
     assert "read_page" in props["concepts"]["description"]
+
+
+def test_the_chat_reads_the_words_he_sees(aspect_k, ctx):
+    r = ReadKTool(AspectKView(aspect_k, T0), spoken=True).run({"concepts": ["zscore"]}, ctx)
+    assert r.error is None and any(w in r.content for w in ("掌握", "熟悉", "不会", "还没学"))
+    assert not any(w in r.content for w in ("确定会", "可能会", "没证据"))

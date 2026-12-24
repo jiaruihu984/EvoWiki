@@ -17,7 +17,7 @@ from evowiki.agent.tools import Pause, Reply, ToolContext, ToolResult
 
 NAME = "ask_user"
 DESCRIPTION = ("向学习者问一个问题，等他回答后再继续。只在不问就答不好时用（比如不知道他想达到什么、"
-               "基础到哪），能从页面、K 或对话里看出来的不要问。一次只问一件事，用一句平常的话问。"
+               "基础到哪），能从页面、他的掌握情况或对话里看出来的不要问。一次只问一件事，用一句平常的话问。"
                "只有答案就是几个固定选项之一时才给 options，否则不给，让他直接打字回答。")
 ASKED = "已经问了学习者，正在等他回答。"
 # model-facing: his next message, as the ask_user call's result

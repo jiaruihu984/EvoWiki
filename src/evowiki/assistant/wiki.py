@@ -21,9 +21,10 @@ from typing import TYPE_CHECKING, Any
 
 from evowiki.actions.ledger import STALE_DETAIL
 from evowiki.agent import durable
+from evowiki.agent.refs import NotNamed
 from evowiki.agent.tools import ProposalDraft, Tool
 from evowiki.assistant.ports import PageSectionView, PageView
-from evowiki.assistant.tools import build_tools
+from evowiki.assistant.tools import build_tools, names
 from evowiki.assistant.tools.web_search import SearchProvider
 from evowiki.belief.aspects import AspectK
 from evowiki.conversation.session import SessionInfo
@@ -134,6 +135,18 @@ class WikiPages:
             (*rec.targets, *rec.concepts)))
         return UnwrittenPage(page_id=rec.page_id, title=rec.title, goal=rec.goal, points=points)
 
+    def point_name(self, user_id: str, node_id: str) -> str | None:
+        """The name of a point of the graph."""
+        snap = _load(self._repo, user_id)
+        node = snap.state.graph.node(node_id) if snap is not None else None
+        return node.name if node is not None else None
+
+    def titles(self, user_id: str) -> dict[str, str]:
+        """Every page's title by id, the ones not written yet too (what `read_page` may name)."""
+        snap = _load(self._repo, user_id)
+        return {} if snap is None else {p: r.title for p, r in snap.state.pages.items()
+                                        if p not in snap.state.trashed_pages}
+
     def all(self, user_id: str) -> Sequence[WikiPage]:
         snap = _load(self._repo, user_id)
         if snap is None:
@@ -156,6 +169,16 @@ class WikiData:
     def durable(self) -> "WikiData":
         """A copy for a durable workflow: loads are recorded steps, the clock is recorded."""
         return WikiData(DurableRepo(self._repo), _durable_clock(self._clock))
+
+    def page_named(self, user_id: str, ref: str) -> PageView | None:
+        """The page a tool call's argument names: an id, or the title of exactly one page."""
+        snap = _load(self._repo, user_id)
+        if snap is None:
+            return None
+        try:
+            return self.page(user_id, names.page_id(snap.state, ref, None))
+        except NotNamed:
+            return None
 
     def page(self, user_id: str, page_id: str) -> PageView | None:
         snap = _load(self._repo, user_id)

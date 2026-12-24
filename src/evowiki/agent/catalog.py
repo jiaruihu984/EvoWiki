@@ -44,7 +44,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from evowiki.agent.tool_helpers import fail, run_guarded, spec
+from evowiki.agent.tool_helpers import HARD_CAP, fail, run_guarded, spec
 from evowiki.agent.tools import Tool, ToolContext, ToolResult
 
 SKILLS_ROOT = Path(__file__).resolve().parent.parent / "skills"
@@ -363,14 +363,11 @@ class UnifiedCallArgs(BaseModel):
     arguments: dict[str, Any] | str | None = Field(
         default=None, description="目标工具的 JSON 参数对象（或 JSON 对象字符串）",
     )
-    args: dict[str, Any] | str | None = Field(
-        default=None, description="兼容旧调用的参数对象（与 arguments 等价，不可传入不同内容）",
-    )
 
 
 UNIFIED_CALL_DESC = (
     "按工具名调用已载入技能/参考的扩展工具或动态生成的工具。"
-    "传入目标工具名 name 与参数对象 arguments（兼容 args）；调用技能工具前需先 load_skill 或 read_ref。"
+    "传入目标工具名 name 与参数对象 arguments；调用技能工具前需先 load_skill 或 read_ref。"
 )
 
 
@@ -391,10 +388,24 @@ def _decode_arg_object(val: Any, label: str) -> dict[str, Any] | ToolResult:
     return fail(f"{label} 必须是 JSON 对象")
 
 
+def _whole_call(raw: dict[str, Any]) -> dict[str, Any] | None:
+    """The call a model wrote one level too deep ({"arguments": {"name": …, "arguments": {…}}}), or None."""
+    if raw.get("name") not in (None, "", "call_tool"):
+        return None
+    for key, beside in (("arguments", "args"), ("args", "arguments")):
+        inner = raw.get(key)
+        if isinstance(inner, dict) and isinstance(inner.get("name"), str) and set(inner) <= {"name", "arguments", "args"}:
+            if "arguments" in inner or "args" in inner:
+                return inner
+            if raw.get(beside) is not None:
+                return {"name": inner["name"], "arguments": raw[beside]}
+    return None
+
+
 def decode_call_tool_args(raw_args: dict[str, Any]) -> tuple[str, dict[str, Any]] | ToolResult:
     """Validate and normalize `call_tool` inputs.
 
-    Supports both `arguments` (new unified spec) and legacy `args` (dict or JSON string),
+    Supports both `arguments` and the older `args`, no longer offered (dict or JSON string),
     refusing calls that supply both with differing values, rejecting unknown extra fields, and
     blocking recursive invocation of any meta-tool (`call_tool`, `load_skill`, `read_ref`)."""
     if not isinstance(raw_args, dict):
@@ -402,9 +413,11 @@ def decode_call_tool_args(raw_args: dict[str, Any]) -> tuple[str, dict[str, Any]
     extra = sorted(set(raw_args) - {"name", "arguments", "args"})
     if extra:
         return fail(f"参数不合法：不支持的字段 {'、'.join(extra)}")
+    if isinstance(inner := _whole_call(raw_args), dict):
+        raw_args = inner
     name_raw = raw_args.get("name")
     if not isinstance(name_raw, str) or not (1 <= len(name_raw.strip()) <= 64):
-        return fail("参数不合法：name 必须为 1–64 字符的非空字符串")
+        return fail('name 要写目标工具的名字，和 arguments 并列，例如 {"name": "read_path", "arguments": {}}')
     name = name_raw.strip()
     if name in META_TOOLS:
         return fail(f"禁止通过 call_tool 递归调用元工具 {name}，请直接调用 {name}")
@@ -428,30 +441,79 @@ def decode_call_tool_args(raw_args: dict[str, Any]) -> tuple[str, dict[str, Any]
     return name, target_args
 
 
+_KIND_ZH = {"string": "文字", "integer": "整数", "number": "数字", "boolean": "true / false",
+            "object": "对象"}
+
+
+def _deref(schema: Any, defs: Mapping[str, Any]) -> dict[str, Any]:
+    """The schema a property points at, without its null branch; its own description is kept."""
+    if not isinstance(schema, dict):
+        return {}
+    about = schema.get("description")
+    branches = [b for b in schema.get("anyOf") or () if isinstance(b, dict) and b.get("type") != "null"]
+    if len(branches) == 1:
+        schema = {**branches[0], **({"description": about} if about else {})}
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        target = defs.get(ref.rsplit("/", 1)[-1])
+        if isinstance(target, dict):
+            schema = {k: v for k, v in target.items() if k != "description"}
+            if about:
+                schema["description"] = about
+    return schema
+
+
+def _kind_of(schema: Mapping[str, Any], defs: Mapping[str, Any]) -> str:
+    if isinstance(schema.get("enum"), list):
+        return " / ".join(str(v) for v in schema["enum"] if v != "")
+    if "const" in schema:
+        return str(schema["const"])
+    if schema.get("type") == "array":
+        item = _deref(schema.get("items"), defs)
+        return "列表，每项是对象" if item.get("properties") else f"列表，每项是{_kind_of(item, defs)}"
+    if isinstance(schema.get("anyOf"), list):
+        kinds = [_kind_of(_deref(b, defs), defs) for b in schema["anyOf"] if b.get("type") != "null"]
+        return "或".join(dict.fromkeys(kinds))
+    return _KIND_ZH.get(str(schema.get("type")), "任意")
+
+
+def _limits_of(schema: Mapping[str, Any]) -> str:
+    """The numbers the check holds an argument to, and what a left-out one is taken as."""
+    low, high, given = schema.get("minimum"), schema.get("maximum"), schema.get("default")
+    out = ""
+    if schema.get("type") in ("integer", "number") and (low is not None or high is not None):
+        out += f"，{low}–{high}" if None not in (low, high) else f"，至少 {low}" if low is not None else f"，最多 {high}"
+    if schema.get("type") == "array" and schema.get("maxItems") is not None:
+        out += f"，最多 {schema['maxItems']} 项"
+    if given not in (None, "", []) and not isinstance(given, dict):
+        out += f"，省略={json.dumps(given, ensure_ascii=False)}"
+    return out
+
+
+def _param_lines(schema: Mapping[str, Any], defs: Mapping[str, Any], depth: int,
+                 seen: tuple[str, ...] = ()) -> list[str]:
+    need = set(schema.get("required") or ())
+    lines: list[str] = []
+    for name, raw in (schema.get("properties") or {}).items():
+        p = _deref(raw, defs)
+        about = " ".join(str(p.get("description") or "").split())
+        must = "必填，" if name in need else ""
+        lines.append(f"{'  ' * depth}- {name}（{must}{_kind_of(p, defs)}{_limits_of({**p, 'default': raw.get('default')})}）" + (f"：{about}" if about else ""))
+        inner = _deref(p.get("items"), defs) if p.get("type") == "array" else p
+        if inner.get("properties") and name not in seen:
+            lines += _param_lines(inner, defs, depth + 1, (*seen, name))
+    return lines
+
+
 def format_tool_signature(tool: Tool) -> str:
-    """Compact one-line signature for a cold tool unlocked by a Skill or Reference."""
-    params = tool.spec.parameters or {}
-    props = params.get("properties") if isinstance(params, dict) else None
-    req = set(params.get("required") or ()) if isinstance(params, dict) else set()
-    parts: list[str] = []
-    if isinstance(props, dict):
-        for pname, pschema in props.items():
-            ptype = "any"
-            if isinstance(pschema, dict):
-                if isinstance(pschema.get("type"), str):
-                    ptype = pschema["type"]
-                elif isinstance(pschema.get("enum"), list):
-                    ptype = "|".join(str(x) for x in pschema["enum"][:5])
-                elif isinstance(pschema.get("anyOf"), list):
-                    types = [x.get("type") for x in pschema["anyOf"]
-                             if isinstance(x, dict) and isinstance(x.get("type"), str) and x.get("type") != "null"]
-                    if types:
-                        ptype = "|".join(dict.fromkeys(types))
-            star = "*" if pname in req else "?"
-            parts.append(f"{pname}{star}: {ptype}")
-    desc = (tool.spec.description or "").strip().splitlines()[0][:100]
-    sig = f"{tool.spec.name}({', '.join(parts)})"
-    return f"- {sig} — {desc}" if desc else f"- {sig}"
+    """All the model reads about a tool a Skill or reference unlocks (its schema is not in the
+    request's tool list): the whole description, and every argument with whether it must be given,
+    its values, what it is, and what the items of a list look like."""
+    params = tool.spec.parameters if isinstance(tool.spec.parameters, dict) else {}
+    desc = " ".join((tool.spec.description or "").split())
+    head = f"- {tool.spec.name}" + (f"：{desc}" if desc else "")
+    lines = _param_lines(params, params.get("$defs") or {}, 1)
+    return "\n".join([head, *(lines or ["  （不用给参数）"])])
 
 
 def _signatures_block(names: Sequence[str], tool_lookup: Callable[[str], Tool | None] | None) -> str:
@@ -478,8 +540,9 @@ class UnifiedCallTool:
         return fail(f"没有这个工具：{name}")
 
 
-LOAD_DESC = "载入一个或几个技能：返回它们的做法，它们的工具从下一次调用开始可以用。"
-READ_DESC = "读一个技能的参考（例如 edit-wiki/graph）：返回参考正文，它的工具从下一次调用开始可以用。"
+LOAD_CHARS = HARD_CAP - 200      # what one load_skill gives; room for the line naming what is left
+LOAD_DESC = "载入一个或几个技能：返回做法和它们的工具说明，工具从下一次调用开始用 call_tool 调。要做的事没有现成工具时用；上下文里已经有这个技能的做法就不用再载入。"
+READ_DESC = "读一个技能的参考（例如 edit-wiki/graph）：返回参考正文和工具说明，工具从下一次调用开始用 call_tool 调。上下文里已经有正文就不用再读。"
 
 
 def _skill_text(s: Skill, tool_lookup: Callable[[str], Tool | None] | None = None) -> str:
@@ -487,6 +550,10 @@ def _skill_text(s: Skill, tool_lookup: Callable[[str], Tool | None] | None = Non
     more = f"\n可以读的参考（read_ref）：\n{refs}" if refs else ""
     sigs = _signatures_block(s.tools, tool_lookup)
     return f"【技能·{s.name}】\n{s.rules}{more}{sigs}"
+
+
+def _ref_text(ref: Ref, tool_lookup: Callable[[str], Tool | None] | None = None) -> str:
+    return f"【参考·{ref.path}】\n{ref.body}{_signatures_block(ref.tools, tool_lookup)}"
 
 
 class LoadSkillTool:
@@ -502,16 +569,31 @@ class LoadSkillTool:
     def _run(self, a: LoadSkillArgs) -> ToolResult:
         act = self._act()
         lib = act.library
-        keys = list(dict.fromkeys(k.strip() for k in a.skills))
+        keys = list(dict.fromkeys(k.strip().removesuffix(".md") for k in a.skills))
+        paths = [k for k in keys if lib.get(k) is None and lib.ref(k) is not None]    # a reference's path: read as one
+        keys = [k for k in keys if k not in paths]
         unknown = [k for k in keys if lib.get(k) is None]
         if unknown:       # nothing is loaded: never a silent partial
             return fail(f"没有这些技能：{'、'.join(unknown)}；可以载入的：{'、'.join(lib.keys())}")
         ruled = act.ruled()          # rules already given (a read_ref alone gives none)
-        parts = [f"【技能·{s.name}】已经载入了，照上面的做法做" if s.key in ruled
-                 else _skill_text(s, self._lookup)
+        texts = [(s.key, f"【技能·{s.name}】已经载入了，照上面的做法做" if s.key in ruled
+                  else _skill_text(s, self._lookup))
                  for s in (lib.get(k) for k in keys) if s is not None]
-        return ToolResult(content="\n\n".join(parts), loaded=tuple(keys),
-                          summary="、".join(k for k in keys))
+        texts += [(p, act.where_read(p) or _ref_text(r, self._lookup))
+                  for p in paths if (r := lib.ref(p)) is not None]
+        # whole Skills only: one that does not fit any more is not loaded, and the result says so
+        parts: list[str] = []
+        given: list[str] = []
+        left: list[str] = []
+        for key, text in texts:
+            if parts and sum(len(p) + 2 for p in parts) + len(text) > LOAD_CHARS:
+                left.append(key)
+                continue
+            parts.append(text)
+            given.append(key)
+        if left:
+            parts.append(f"（一次放不下，还没有载入：{'、'.join(left)}。要用就再调一次 load_skill。）")
+        return ToolResult(content="\n\n".join(parts), loaded=tuple(given), summary="、".join(given))
 
 
 class ReadRefTool:
@@ -528,11 +610,11 @@ class ReadRefTool:
         act = self._act()
         path = a.path.strip().removesuffix(".md")
         ref = act.library.ref(path)
+        if ref is None and act.library.get(path) is not None:        # a Skill's key: load it
+            return LoadSkillTool(self._act, self._lookup)._run(LoadSkillArgs(skills=[path]))
         if ref is None:
             return fail(f"没有这份参考：{path}；可以读的：{'、'.join(act.library.paths())}")
         seen = act.where_read(path)
         if seen is not None:
             return ToolResult(content=seen, loaded=(ref.path,), summary=ref.path)
-        sigs = _signatures_block(ref.tools, self._lookup)
-        return ToolResult(content=f"【参考·{ref.path}】\n{ref.body}{sigs}", loaded=(ref.path,),
-                          summary=ref.path)
+        return ToolResult(content=_ref_text(ref, self._lookup), loaded=(ref.path,), summary=ref.path)

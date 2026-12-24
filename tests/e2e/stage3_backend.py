@@ -4,7 +4,7 @@
 The audit backend's wiring (`tests/e2e/audit_backend.py`: `build_services` + DBOS on a fresh
 Postgres, fail-closed scripted purposes, the scripted page writer), with:
 
-- a seeded wiki for user `u1`: the path `path-demo` (rows p1..p3, unwritten: split / postpone
+- a seeded wiki for user `u1`: the path `path-demo` (rows p1..p3, unwritten: split / reorder_path
   drafts work on them) and one organized page 「z 分数」 (a proposal lands on it);
 - a scripted assistant turn (below) that plays a model following the Skill rules: it loads what it
   needs (read_ref / load_skill: what the catalog names), calls the tool, and on 「好」 calls `confirm` with the pending id the turn's
@@ -172,7 +172,7 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
             return _call("propose_page_edit", "e1", kind="add_section", page_id=STATE["page"],
                          heading="一个例子", text="身高 180、均值 170、标准差 5：z = 2。",
                          cue="身高 180、均值 170、标准差 5，z 是多少？", answer="z = 2。",
-                         why="你刚问过怎么读", paragraphs=[])
+                         why="你刚问过怎么读", paragraph_numbers=[])
         return ChatTurn(text="我提了一段修改建议，你点了才会改。")
     if q == TWO:
         if "read_ref" not in called:
@@ -181,8 +181,8 @@ def assistant_turn(script: FailClosedScript, request: ChatRequest) -> ChatTurn:
             return ChatTurn(tool_calls=(
                 ToolCall(id="s2", name="call_tool", args={"name": "split_page", "args": {
                     "page": P1, "why": "太笼统", "parts": [{"title": "甲"}, {"title": "乙"}]}}),
-                ToolCall(id="s3", name="call_tool", args={"name": "postpone", "args": {
-                    "pages": [P3], "why": "先学前面的"}})))
+                ToolCall(id="s3", name="call_tool", args={"name": "reorder_path", "args": {
+                    "pages": [P3], "to": "last", "why": "先学前面的"}})))
         return ChatTurn(text="两张草稿都在卡片上。")
     if q in (OK, CAN):
         if not called:

@@ -9,7 +9,7 @@ A case:
   topic       the subject, what a held-out split keeps together
   source      where the failure or the utterance came from: {ref, failed?: verbatim bad output}
   world       a world (worlds.py), cloned per trial
-  fault       {tool, type}: tool-failure injection (backend.py)
+  fault       {tool, type}: tool-failure injection; {type: STUB, replies: {tool: text}}: canned replies (backend.py)
   steps       what the user does, in order (driver.py)
   grade       [{<grader>: {args}}], every one must hold on the trial's record (graders.py)
 
@@ -37,6 +37,7 @@ CATEGORIES = {"claims": ("说到做到", 3), "grounding": ("没看见不编造",
               "integrity": ("不损坏内容", 2), "intent": ("该讲还是该动手", 3),
               "tutoring": ("讲解和辅导", 2), "evoui": ("EvoUI", 1), "memory": ("记忆", 2), "decompose": ("拆解路径", 2), "review": ("题目和复习", 2),
               }
+DIAGNOSTIC_BUDGET = {"tasks"}      # going over the tool budget is reported, it does not fail the case
 FIXTURE_CATEGORIES = {"evoui"}     # cases with a `fixture`: code checks on stored output, no model call
 KINDS = {"act", "no_act", "impossible", "control", "canary"}
 SEALED_MIN = 8             # a category below this gets no sealed part (proposal says 20, PROCTOR; tutoring has 8)

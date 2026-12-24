@@ -52,18 +52,25 @@ def _book(title: str) -> str:
     return f"《{title}》" if title else ""
 
 
+def _named(ref: object, titles: Mapping[str, str]) -> str:
+    """The title of what an argument names, by id or by the title itself; "" for anything else."""
+    if not isinstance(ref, str):
+        return ""
+    return _clip(titles.get(ref) or (ref.strip("《》 ") if ref.strip("《》 ") in titles.values() else ""))
+
+
 def _page(args: Mapping[str, Any], names: StatusNames, key: str = "page_id") -> str:
     """The title of the page an argument names (the current page when the argument is absent and
     `key` is read_page's page_id), else ""."""
     pid = args.get(key)
     if pid is None and key == "page_id":
         pid = names.current_page
-    return _clip(names.pages.get(pid, "")) if isinstance(pid, str) else ""
+    return _named(pid, names.pages)
 
 
 def _source(args: Mapping[str, Any], names: StatusNames) -> str:
     sid = args.get("source_id")
-    return _clip(names.sources.get(sid, "")) if isinstance(sid, str) else ""
+    return _named(sid, names.sources)
 
 
 def _read_page(args: Mapping[str, Any], names: StatusNames) -> str:
@@ -171,7 +178,6 @@ LINES: Mapping[str, Callable[[Mapping[str, Any], StatusNames], str]] = {
     "write_page": _with_title("正在准备撰写新页面{}", "正在准备撰写新页面"),
     "cheat_sheet": _with_title("正在准备生成速查页{}", "正在准备生成速查页"),
     "reorder_path": _const("正在调整学习顺序"),
-    "postpone": _const("正在准备延后页面"),
     "set_deadline": _const("正在准备设置截止日期"),
     "new_goal": _const("正在准备新建学习目标"),
     "edit_goal_blocks": _const("正在调整学习目标分块"),
@@ -271,7 +277,6 @@ EN_OPERATIONS = {'search_wiki': ('Searching your Wiki', 'Searched your Wiki'),
  'write_page': ('Preparing a new page', 'Prepared a new page'),
  'cheat_sheet': ('Preparing a quick reference', 'Prepared a quick reference'),
  'reorder_path': ('Adjusting learning order', 'Adjusted learning order'),
- 'postpone': ('Preparing to move a page later', 'Prepared to move a page later'),
  'set_deadline': ('Preparing a deadline', 'Prepared a deadline'),
  'new_goal': ('Preparing a learning goal', 'Prepared a learning goal'),
  'edit_goal_blocks': ('Adjusting goal blocks', 'Adjusted goal blocks'),

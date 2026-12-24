@@ -217,7 +217,7 @@ def test_after_read_ref_the_next_request_keeps_static_tools_and_unlocks_ref_tool
     assert len(params["skills_library"]) == 8
     # the reference is the system's own rules: never fenced as material, and lists its tool sigs
     [ref] = [m for m in w.prov.chat_calls[1].messages if m.role == "tool"]
-    assert ref.text.startswith("【参考·edit-wiki/path】") and "split_page(" in ref.text
+    assert ref.text.startswith("【参考·edit-wiki/path】") and "- split_page：" in ref.text
     assert w.state().skills == ("edit-wiki",)              # used this turn: carried
     # the catalog names the reference with its tools: a change behind it is one read_ref away
     assert "edit-wiki/pages（propose_page_edit" in w.prov.chat_calls[0].system
@@ -234,7 +234,7 @@ def test_page_rewrite_instructions_name_an_unlocked_tool(tmp_path):
     recommended = re.findall(r"用 ([a-z][a-z_]+)", entry["content"])
     assert recommended and set(recommended) <= set(library().ref("edit-wiki/pages").tools)
     for name in recommended:
-        assert f"{name}(" in entry["content"]
+        assert f"- {name}：" in entry["content"]
     assert 'kind="rewrite_section"' in entry["content"]
     assert "载入 settings" in entry["content"]
     assert "用 restyle_pages" not in entry["content"]
@@ -639,7 +639,7 @@ def test_s3_1_a_preference_remembered_in_one_session_teaches_the_next_once(tmp_p
         ChatTurn(tool_calls=(ToolCall(
             id="c2",
             name="call_tool",
-            args={"name": "remember", "arguments": {"asked": RULE, "content": RULE, "scope": "global"}},
+            args={"name": "remember", "arguments": {"asked": RULE, "content": RULE}},
         ),)),
         say("记下了。"),
         say("z 分数是标准化以后的分数。"),

@@ -33,9 +33,17 @@ import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from evowiki.agent.read_k import ReadKTool
 from evowiki.agent.read_page import ReadPageTool
@@ -107,6 +115,30 @@ PLACEHOLDER = "{{{{interactive:{}}}}}"
 NO_PLAN = "先调用 plan_page"
 # Reference and schema errors include the usable IDs or the field paths needed for a repair.
 draft_error = partial(fail, limit=4000)
+
+
+def placed_id(raw: object) -> object:
+    """An id as the page keeps it: `Graph_s2` is `graph-s2`. A legal id stays as it is."""
+    if not isinstance(raw, str):
+        return raw
+    out = re.sub(r"[^a-z0-9-]", "-", raw.strip().lower()).lstrip("-")[:64]
+    if len(out) < 2:
+        raise ValueError("id 用小写字母、数字和连字符，2–64 个字符")
+    return out
+
+
+PlacedId = Annotated[str, BeforeValidator(placed_id)]
+_PLACED = re.compile(r"\{\{(block|interactive|image):([^{}\n]{2,80})\}\}")
+
+
+def tidy_placeholders(body: str) -> str:
+    """The body with the ids of its placeholders as the page keeps them."""
+    def tidy(m: re.Match[str]) -> str:
+        try:
+            return f"{{{{{m[1]}:{placed_id(m[2])}}}}}"
+        except ValueError:
+            return m[0]
+    return _PLACED.sub(tidy, body)
 
 
 def placeholder(interactive_id: str) -> str:
@@ -603,7 +635,7 @@ class WriteSectionArgs(BaseModel):
                             description="已有段的 id = 改写这一段；新 id = 插入新段")
     after: str | None = Field(default=None, description="新段插在哪一段之后（已有段或已写的新段）；"
                                                         "省略 = 页首。改写已有段时忽略")
-    heading: str = Field(min_length=1, max_length=120)
+    heading: str = Field(min_length=1, max_length=120, description="小标题；大纲里有就照用")
     role: Literal["explain", "recap", "line"] = Field(description=(
         "explain：正常讲解；recap：学过但模糊的内容，简短回顾；line：确定会的，一句带过"))
 
@@ -611,7 +643,7 @@ class WriteSectionArgs(BaseModel):
     @classmethod
     def _retired(cls, v: object) -> object:
         return RETIRED_ROLES.get(v, v) if isinstance(v, str) else v
-    depth: Depth
+    depth: Depth = Field(description="讲多深。quick：简短解释就讲清；example：需要具体例子、计算或过程；interactive：需要能动手的展示或练习")
     cells: list[str] = Field(default_factory=list, description="这一段讲的 K 格子 id；改写时省略 = 保留原来的")
     cue: str = Field(min_length=1, max_length=CUE_MAX, description=f"复习卡的正面：{CUE_ASK}")
     answer: str = Field(min_length=1, max_length=200, description=f"复习卡的背面：{CUE_ANSWER}（≤ 200 字）")
@@ -626,6 +658,8 @@ class WriteSectionArgs(BaseModel):
             data.pop("simplifications", None)
             if isinstance(data.get("body"), str) and isinstance(data.get("heading"), str):
                 data["body"] = _without_heading(data["body"], data["heading"])
+            if isinstance(data.get("body"), str):
+                data["body"] = tidy_placeholders(data["body"])
         return data
 
     keys: list[KeyQuote] = Field(default_factory=list, description="从正文原样摘出的段落关键句，连起来能读出主线")
@@ -802,7 +836,7 @@ class PlaceComponentArgs(BaseModel):
     config: dict[str, Any] | None = Field(
         default=None, description="[可配置] 组件必填：按 title 是这个组件 id 的那一项格式写这一页主题的内容；"
                                   "[固定内容] 组件给 null")
-    placement_id: str | None = Field(
+    placement_id: PlacedId | None = Field(
         default=None, description="同一个组件在一页里放第二次时给一个新 id（小写字母、数字、连字符）")
 
 
@@ -883,7 +917,7 @@ class PlaceComponentTool:
 class RenderCheckArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    interactive_id: str = Field(description="组件的 placement id 或 EvoUI 块的 block_id")
+    interactive_id: PlacedId = Field(description="组件的 placement id 或 EvoUI 块的 block_id")
 
 
 def check_text(c: RenderCheck) -> str:
@@ -967,7 +1001,7 @@ class Checker(RenderChecker, BlockChecker, Protocol):
 class WriteBlockArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    block_id: str = Field(description="页内唯一，小写字母、数字、连字符；正文里单独一行写 {{block:<block_id>}}")
+    block_id: PlacedId = Field(description="页内唯一，小写字母、数字、连字符；正文里单独一行写 {{block:<block_id>}}")
     section_id: str = Field(description="放在哪一段")
     why: str = Field(min_length=1, max_length=300,
                      description="它的用处，一句话：练熟、辨析、轻量补充（时间线、计算器、「深入一点」），或学习者明确要求的测验。帮学习者看懂的图走配图 / draw_visual 流程")
@@ -1096,8 +1130,7 @@ FIND_IMAGE_DESCRIPTION = (
 class FindImageTool:
     def __init__(self, ws: Workspace):
         self._ws = ws
-        self.spec = spec("find_image", FIND_IMAGE_DESCRIPTION, FindImageArgs, "network",
-                         parallel=True)
+        self.spec = spec("find_image", FIND_IMAGE_DESCRIPTION, FindImageArgs, "network")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return run_guarded(FindImageArgs, args, self._run)
@@ -1183,7 +1216,7 @@ class PlaceImageTool:
 class DrawVisualArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    block_id: str = Field(description="页内唯一，小写字母、数字、连字符；正文里单独一行写 {{block:<block_id>}}")
+    block_id: PlacedId = Field(description="页内唯一，小写字母、数字、连字符；正文里单独一行写 {{block:<block_id>}}")
     section_id: str = Field(description="放在哪一段（先写好这一段）")
     invisible: str = Field(default="", max_length=400, description="（建议，可不填）这段内容里看不见的是什么")
     draw: str = Field(default="", max_length=400, description="（建议，可不填）想让他在屏幕上看到什么")
@@ -1495,7 +1528,7 @@ class FinishTool:
 class SubmitArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    interactive_id: str = Field(description="要提交的组件 placement id 或块的 block_id")
+    interactive_id: PlacedId = Field(description="要提交的组件 placement id 或块的 block_id")
 
 
 class SubmitTool:

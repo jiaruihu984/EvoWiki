@@ -409,7 +409,7 @@ def test_attachment_rules_only_in_turns_of_a_session_with_attachments(tmp_path):
     turn(deps, "再问问", ())
     from evowiki.assistant.loop.prompts import ATTACHMENT_PLAIN
     assert ATTACHMENT_PLAIN in prov.chat_calls[2].system and "mark_source_use" not in prov.chat_calls[2].system
-    assert prov.chat_calls[2].prompt_version == PROMPT_VERSION == "assistant@v90"
+    assert prov.chat_calls[2].prompt_version == PROMPT_VERSION == "assistant@v92"
 
 
 def test_action_turns_get_the_intent_rules_and_the_source_ids_line(tmp_path):

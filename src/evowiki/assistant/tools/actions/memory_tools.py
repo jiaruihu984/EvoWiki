@@ -43,7 +43,8 @@ REPORTED = "已记下这个问题"
 class ForgetMemoryArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    keywords: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(min_length=1, max_length=5)
+    keywords: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(
+        min_length=1, max_length=5, description="能认出这件事的词，每个至少 2 个字，如 [\"年糕\"]")
     quote: str = Field(min_length=1, max_length=200, description="抄他这次对话里要求忘掉的原话")
 
 

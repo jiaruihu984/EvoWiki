@@ -109,8 +109,11 @@ def state_summary(repo, conn: psycopg.Connection, user: str) -> dict[str, Any]:
     return out
 
 
-def _sse(resp: httpx.Response) -> list[tuple[str, dict]]:
-    frames, buf = [], ""
+def _sse(resp: httpx.Response, timing: dict[str, float] | None = None) -> list[tuple[str, dict]]:
+    """The frames; `timing`, when given, gets the seconds to the first event and to the first text he sees."""
+    frames, buf, t0 = [], "", time.monotonic()
+    if timing is not None:
+        t0 = timing.pop("t0", t0)
     for chunk in resp.iter_text():
         buf += chunk
         while "\n\n" in buf:
@@ -121,6 +124,11 @@ def _sse(resp: httpx.Response) -> list[tuple[str, dict]]:
                     frames.append((f.get("event", ""), json.loads(f["data"])))
                 except json.JSONDecodeError:
                     frames.append((f.get("event", ""), {"raw": f["data"]}))
+                if timing is not None:
+                    now, (name, data) = round(time.monotonic() - t0, 2), frames[-1]
+                    timing.setdefault("first_event", now)
+                    if name == "text_delta" and data.get("text"):
+                        timing.setdefault("first_text", now)
     return frames
 
 
@@ -260,7 +268,9 @@ class Trial:
             body["selection"] = s["selection"]
         if s.get("attach"):
             body["attachments"] = [self._attachment(s["attach"])]
-        sess, t0 = self._session(), time.monotonic()
+        sess = self._session()
+        pages_before = _sha(state_summary(self.repo, self.conn, self.user)["hash"]["pages"])
+        t0 = time.monotonic()
         last_seq = self.seq_read
         frames = self._send(sess, body)
         streamed = _answer_of(frames)
@@ -277,19 +287,23 @@ class Trial:
                               "args": q.get("args"), "result": q.get("content", "")})
         props = [p["payload"] for p in entries if p["type"] == "proposal"]
         stored = "".join(p["payload"].get("text", "") for p in entries if p["type"] == "assistant")
+        seconds = round(time.monotonic() - t0, 1)
+        state = state_summary(self.repo, self.conn, self.user)["hash"]
         self.rec["turns"].append({
+            "pages_before": pages_before, "pages_after": _sha(state["pages"]),
             "say": s["say"], "answer": stored or streamed, "streamed": streamed, "tools": tools,
-            "proposals": props, "errors": errors, "seconds": round(time.monotonic() - t0, 1),
+            "proposals": props, "errors": errors, "seconds": seconds, "timing": self.timing,
             "events": [e for e, _ in frames if e != "text_delta"]})
-        self.rec["after_turn_hash"] = state_summary(self.repo, self.conn, self.user)["hash"]
+        self.rec["after_turn_hash"] = state
 
     def _send(self, sess: str, body: dict) -> list[tuple[str, dict]]:
         """A 5xx before the stream opens is the rig (a connection timeout on the shared test cluster),
         no model call was made: try again, and say so in the record."""
         for attempt in range(RIG_RETRIES + 1):
+            self.timing = {"t0": time.monotonic()}
             with self.http.stream("POST", f"/assistant/sessions/{sess}/messages", json=body) as r:
                 if r.status_code < 400:
-                    return _sse(r)
+                    return _sse(r, self.timing)
                 r.read()
                 if r.status_code < 500 or attempt == RIG_RETRIES:
                     raise Harness(f"turn: {r.status_code} {r.text[:400]}")
@@ -319,7 +333,9 @@ class Trial:
             self.rec["decisions"].append({"id": pid, "what": "proposal", "accept": accept,
                                           "http": r.status_code, "out": _json(r)})
         for aid in cards:
-            r = self.http.post(f"/wiki/bot/actions/{aid}/{'approve' if accept else 'reject'}", json={})
+            row = next((a for a in self.http.get("/wiki/bot/actions").json() if a.get("action_id", a.get("id")) == aid), {})
+            r = self.http.post(f"/wiki/bot/actions/{aid}/{'approve' if accept else 'reject'}",
+                               json={"expected_hash": row["content_hash"]} if row.get("content_hash") else {})
             out = self._action_settled(aid) if r.status_code < 400 else _json(r)
             self.rec["decisions"].append({"id": aid, "what": "action", "accept": accept,
                                           "http": r.status_code, "out": out})

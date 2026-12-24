@@ -57,7 +57,7 @@ def test_words_that_are_not_his_are_refused_and_nothing_is_written(env):  # noqa
 
 def test_set_goal_limits_refuses_an_unknown_goal_and_the_same_limits(env):  # noqa: F811
     unknown = env.run("set_goal_limits", goal_id="map-nope", limits=["只用周末"])
-    assert unknown.error is not None and "没有这个大目标：map-nope" in unknown.content
+    assert unknown.error is not None and "没有这个目标：map-nope" in unknown.content
     env.scripts["s"].push(OUTLINE_PURPOSE, {**BLOCKS, "limits": ["想尽快养起来"]})
     row = env.ledger.get("u1", env.run("new_goal", goal=GOAL).action.action_id)
     done = env.ledger.approve("u1", row.action_id)

@@ -154,3 +154,13 @@ def test_a_turn_records_through_the_tool_with_no_other_model_call(page, tmp_path
     mid = next(e.payload["message_id"] for e in store.entries("s1") if e.type == "user")
     assert [e.observation.evidence_ref for e in recorded(repo)] == [f"assistant:s1:{mid}#0"]
     assert [e.type for e in store.entries("s1")].count("observed") == 1
+
+
+def test_a_cell_in_the_words_the_page_shows_is_that_cell(page):
+    repo, pid, ids = page
+    name = repo.load("u1").state.names["c1"].name
+    tool = RecordEvidenceTool(repo, clock, ids)
+    r = tool.run({"events": [ev(f"{name}.解读结果")]}, ctx(pid, "z=-1 是什么意思？"))
+    assert r.error is None and [e.observation.cell for e in recorded(repo)] == ["c1.interpret"]
+    bad = tool.run({"events": [ev(f"{name}.公式/记号")]}, ctx(pid, "z=-1 是什么意思？", mid="m2"))
+    assert bad.error is not None and "c1.interpret" in bad.content and len(recorded(repo)) == 1

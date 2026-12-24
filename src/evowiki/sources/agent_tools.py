@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from evowiki.agent.refs import Named, find, only
 from evowiki.agent.tool_helpers import (
     HARD_CAP,
     SEARCH_CHARS,
@@ -215,7 +216,7 @@ class ListArgs(BaseModel):
 class ListSourcesTool:
     def __init__(self, reader: SourceReader):
         self._reader = reader
-        self.spec = spec("list_sources", LIST_DESCRIPTION, ListArgs, "read", parallel=True)
+        self.spec = spec("list_sources", LIST_DESCRIPTION, ListArgs, "read")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return run_guarded(ListArgs, args, lambda _a: self._run(ctx))
@@ -252,6 +253,14 @@ class ListSourcesTool:
 
 # --- read_source ------------------------------------------------------------------------------
 
+def source_ref(reader: SourceReader, user_id: str, ref: str | None) -> str:
+    """The material `ref` names, by id or title; left out: the only one he has."""
+    if ref is not None and reader.get(user_id, ref) is not None:
+        return ref
+    rows = [Named(s.source_id, (s.title,)) for s in reader.list(user_id)]
+    return only(rows, "资料", "source_id") if ref is None else find(ref, rows, "资料")
+
+
 READ_DESCRIPTION = ("读一份资料的原文。给 section_id（见 list_sources 的目录）读那一节，或给 page_from / "
                     f"page_to 读这些页；每次最多 {SECTION_CHARS} 字，没读完时结果末尾给出下次的 offset。"
                     f"有图片或绘制公式的页（「本会话的附件」里列出）给页码读，自动从页面图像读（一次最多 {PRECISE_PAGES} 页）。"
@@ -261,9 +270,10 @@ READ_DESCRIPTION = ("读一份资料的原文。给 section_id（见 list_source
 class ReadArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source_id: str = Field(min_length=1, max_length=200, description="资料 id")
+    source_id: str | None = Field(default=None, min_length=1, max_length=200,
+                                  description="哪份资料（标题或 id）；省略=只有一份资料时就是它")
     section_id: str | None = Field(default=None, min_length=1, max_length=200,
-                                   description="节 id（见目录）")
+                                   description="哪一节：目录里的标题或节 id")
     page_from: int | None = Field(default=None, ge=1, description="起始页")
     page_to: int | None = Field(default=None, ge=1, description="结束页，省略=只读起始页")
     offset: int = Field(default=0, ge=0, description="从第几个字接着读")
@@ -284,7 +294,7 @@ class ReadSourceTool:
         """`image_pages`: a chat turn's tool, a page with a picture is read from its image only
         (`SourceRow.image_pages`); the page writer works from parsed sources."""
         self._reader, self._image_pages = reader, image_pages
-        self.spec = spec("read_source", READ_DESCRIPTION, ReadArgs, "read", parallel=True)
+        self.spec = spec("read_source", READ_DESCRIPTION, ReadArgs, "read")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return run_guarded(ReadArgs, args, lambda a: self._run(a, ctx))
@@ -294,6 +304,7 @@ class ReadSourceTool:
             return fail("要给节或页码（section_id，或 page_from / page_to）")
         if a.section_id is not None:                 # the outline lists 「§<id>」: taken with its mark
             a = a.model_copy(update={"section_id": a.section_id.removeprefix("§")})
+        a = a.model_copy(update={"source_id": source_ref(self._reader, ctx.user_id, a.source_id)})
         src = self._reader.get(ctx.user_id, a.source_id)
         if src is None:
             return fail(f"找不到资料 {a.source_id}")
@@ -306,9 +317,9 @@ class ReadSourceTool:
         passages: list[_Passage] = []
         sec = None
         if a.section_id is not None:
-            sec = next((s for s in secs if s.section_id == a.section_id), None)
-            if sec is None:
-                return fail(f"资料 {a.source_id} 没有节 {a.section_id}")
+            sid = find(a.section_id, [Named(s.section_id, (s.title,)) for s in secs], "节")
+            a = a.model_copy(update={"section_id": sid})
+            sec = next(s for s in secs if s.section_id == sid)
             if a.page_from is not None:
                 span = _pages_of(sec)
                 if a.page_from not in span or (a.page_to or a.page_from) not in span:
@@ -468,14 +479,14 @@ class SearchArgs(BaseModel):
     query: str = Field(min_length=1, max_length=500, description="要找的内容")
     mode: Literal["auto", "keyword"] = Field(default="auto", description="auto 按问题查；keyword 要求命中全部检索词")
     source_id: str | None = Field(default=None, min_length=1, max_length=200,
-                                  description="只查这份资料，省略=全部")
+                                  description="只查这份资料（标题或 id），省略=全部")
     k: int = Field(default=8, ge=1, le=20, description="最多返回几条")
 
 
 class SearchSourceTool:
     def __init__(self, reader: SourceReader):
         self._reader = reader
-        self.spec = spec("search_source", SEARCH_DESCRIPTION, SearchArgs, "read", parallel=True)
+        self.spec = spec("search_source", SEARCH_DESCRIPTION, SearchArgs, "read")
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return run_guarded(SearchArgs, args, lambda a: self._run(a, ctx))
@@ -485,7 +496,7 @@ class SearchSourceTool:
             live = {s.source_id: s for s in self._reader.list(ctx.user_id)}
             ids = None
         else:
-            source = self._reader.get(ctx.user_id, a.source_id)
+            source = self._reader.get(ctx.user_id, source_ref(self._reader, ctx.user_id, a.source_id))
             if source is None:
                 return fail(f"找不到资料 {a.source_id}")
             live = {source.source_id: source}

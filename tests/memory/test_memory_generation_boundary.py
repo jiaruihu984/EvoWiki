@@ -27,7 +27,7 @@ def test_consumer_boundary(pool, tmp_path, phase):
     assert (
         RememberTool(ports)
         .run(
-            {"content": marker, "scope": "global"},
+            {"content": marker},
             ToolContext(user_id="u1", session_id="A"),
         )
         .error
@@ -49,7 +49,7 @@ def test_consumer_boundary(pool, tmp_path, phase):
     if phase in ("pending", "failed"):
         version = files.get("u1", "MEMORY").version
         out = RememberTool(ports).run(
-            {"content": "AnotherEntry", "scope": "global"}, ctx
+            {"content": "AnotherEntry"}, ctx
         )
         assert out.error
         assert files.get("u1", "MEMORY").version == version
@@ -106,7 +106,7 @@ def test_erasure_between_read_and_write_cannot_retry_old_content(
 
     monkeypatch.setattr(files, "put", race)
     result = RememberTool(ports).run(
-        {"content": "ZebraRace903", "scope": "global"},
+        {"content": "ZebraRace903"},
         ToolContext(user_id="u1", session_id="C"),
     )
     assert result.error and len(calls) == 1

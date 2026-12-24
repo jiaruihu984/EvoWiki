@@ -34,3 +34,11 @@ def test_goals_check_typed_names_the_option_or_none():
         s.push(CHOICE_PURPOSE, reply)
         return read_choice(CountingGateway(s.gateway()), "u", "题", ("对", "错", "不知道"), "对吧")
     assert [read(r) for r in ({"n": 1}, {"n": 3}, {"n": 0}, {"n": 9}, "不是 JSON")] == [0, 2, None, None, None]
+
+
+def test_the_block_he_starts_from_is_read_with_the_stop():
+    """「不摸底了，直接从「计算推断」开始」 ended the diagnosis and began at the first block."""
+    def read(**reply):
+        return read_typed(_gw({"marks": [], **reply}), "u", "x", BLOCKS)[1:]
+    assert read(stop=True, start=2) == (True, BLOCKS[1][1]) and read(stop=True) == (True, "")
+    assert read(stop=True, start=9) == (False, "") and read(stop=True, start_elsewhere=True) == (False, "")

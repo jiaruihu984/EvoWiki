@@ -9,7 +9,7 @@ changes this check."""
 import re
 from typing import Any
 
-from evowiki.agent.tool_helpers import fail
+from evowiki.agent.tool_helpers import clip, fail
 from evowiki.agent.tools import ToolContext, ToolResult, ToolSpec
 from evowiki.teach.textsim import negations, squash
 
@@ -77,6 +77,16 @@ ASKED_NOT_QUOTED = ("asked 要一字不改地抄他在这一条消息里自己�
                     "用 confirm 确认上一轮提出的那个操作")
 
 
+HIS_WORDS_CHARS = 200
+
+
+def his_words(ctx: ToolContext) -> str:
+    """His message as he wrote it, for the refusal: what there is to copy from. The check is the
+    same; only a request that is really there can be quoted."""
+    said = " / ".join(" ".join(w.split()) for w in current_words(ctx) if w.strip())
+    return f"。他这一条消息是：「{clip(said, HIS_WORDS_CHARS)}」。里面没有这个要求，就不要做" if said else ""
+
+
 class Grounded:
     """An action that takes effect without a confirm card (tier direct), grounded in the learner's
     own words: the call carries `asked`, his words asking for
@@ -91,5 +101,5 @@ class Grounded:
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         asked = args.get(ASKED) if isinstance(args, dict) else None
         if not quoted_now(asked, ctx):
-            return fail(ASKED_NOT_QUOTED)
+            return fail(ASKED_NOT_QUOTED + his_words(ctx))
         return self.tool.run({k: v for k, v in args.items() if k != ASKED}, ctx)

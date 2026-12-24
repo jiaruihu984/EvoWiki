@@ -82,8 +82,9 @@ class AgentSpec:
     not_loaded: Callable[[str], str] = field(
         default=lambda name: f"{name} 还没载入：先用 load_skill 载入它所在的技能")
     # Stop after this many successive attempts at the named tool return the same error; "*" = any
-    # tool: that many tool calls in a row, of one tool, returning the same error.
-    stop_on_repeated_error: tuple[str, int] | None = None
+    # tool: that many tool calls in a row, of one tool, returning the same error. Each rule counts
+    # by itself: under ("finish", 3) the calls between two finishes do not start its count again.
+    stop_on_repeated_error: tuple[tuple[str, int], ...] = ()
     # Pre-execution proxy resolver (`call_tool`): resolves target name/args/tool BEFORE
     # ToolStarted, permission checks, or `durable.step`. Return None to execute `tc` as-is.
     resolve_call: Callable[[ToolCall], ResolvedCall | ToolResult | None] | None = None

@@ -213,3 +213,20 @@ def test_agent_code_reads_the_pack_only_through_apply(package):
                           "pack.with_prefix(", "pack.flag(", "pack.choice(", "pack.items(")
            if needle in p.read_text(encoding="utf-8")]
     assert bad == []
+
+
+def test_a_stored_text_for_an_argument_a_tool_no_longer_has_is_skipped(monkeypatch):
+    from evowiki.behavior.apply import describe
+    from evowiki.contracts.harness_pack import HarnessInvalid, validate
+    from evowiki.contracts.tool_names import RETIRED, TOOLS
+    from tests.harness.test_tool_names import _assistant
+
+    tools = _assistant(monkeypatch)
+    old = {f"H2.assistant.{t}.{a}": "旧说明" for t, args in RETIRED["assistant"].items() for a in args}
+    got = describe(HarnessPack(1, {**old, "H2.assistant.remember.content": "新说明"}), "assistant", tools)
+    props = next(t for t in got if t.spec.name == "remember").spec.parameters["properties"]
+    assert props["content"]["description"] == "新说明" and "scope" not in props
+    for name in old:                                     # and none can be stored again
+        with pytest.raises(HarnessInvalid):
+            validate(name, "说明")
+    assert not any(a in TOOLS["assistant"][t] for t, args in RETIRED["assistant"].items() for a in args)

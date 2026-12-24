@@ -153,7 +153,7 @@ def test_load_skill_and_read_ref_append_compact_cold_tool_signatures():
     res = load_t.run({"skills": ["plan-goal"]}, ToolContext(user_id="u1", session_id="s1"))
     assert res.error is None
     assert "call_tool(name, arguments)" in res.content
-    assert "pause_goal(goal_id*: string, paused*: boolean)" in res.content
+    assert "- pause_goal：暂停或恢复学习目标\n  - goal_id（必填，文字）\n  - paused（必填，true / false）" in res.content
 
     read_graph_tool = _SpecTool(
         ToolSpec(
@@ -164,7 +164,7 @@ def test_load_skill_and_read_ref_append_compact_cold_tool_signatures():
     ref_t = ReadRefTool(lambda: act, tool_lookup=lambda n: read_graph_tool if n == "read_graph" else None)
     rres = ref_t.run({"path": "edit-wiki/graph"}, ToolContext(user_id="u1", session_id="s1"))
     assert rres.error is None
-    assert "read_graph(node?: string)" in rres.content
+    assert "- read_graph：查看概念图谱\n  - node（文字）" in rres.content
 
 
 class _ColdActionTool:

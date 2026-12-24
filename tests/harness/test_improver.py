@@ -777,3 +777,45 @@ def test_closed_steps_are_neither_listed_nor_writable(pool, writer):
     assert "只能由你在 Prompt 设置中修改" in imp.results[2][0]
     assert "只能由你在 Prompt 设置中修改" in imp.results[4][0]
     assert out.decision == "none"
+
+
+def test_read_pack_lists_what_is_not_at_its_default_whatever_part_is_read(pool, writer):
+    make_user(pool, "u1")
+    imp = Improver(mturn(tc("read_pack", 1, dim="H1")),
+                   mturn(tc("compose", 1, decision="none", ops=[], spec_ops=[],
+                            citations=["signal:sig1"], rationale="x")))
+    d = deps(pool, imp)
+    d = replace(d, base_pack=replace(d.base_pack, values={
+        **d.base_pack.values, "H4.assistant.max_tool_calls": 6, "H2.assistant.open_review.this_page": "开着页面就写 true"}))
+    run_improver("u1", CASES, deps=d)
+    (text,) = imp.results[1]
+    assert "和默认不一样的设置" in text and "- H4.assistant.max_tool_calls｜现在：6" in text
+    assert "- H2.assistant.open_review.this_page｜现在：\"开着页面就写 true\"" in text
+
+
+def test_nothing_to_change_is_not_taken_before_the_changed_settings_were_seen(pool, writer):
+    make_user(pool, "u1")
+    none = {"decision": "none", "ops": [], "spec_ops": [], "citations": ["signal:sig1"], "rationale": "x"}
+    imp = Improver(mturn(tc("compose", 1, **none)), mturn(tc("compose", 2, **none)))
+    d = deps(pool, imp)
+    rules = [{"rule_id": "w1", "scope": "H1.write", "text": "直接写英文原词", "source": "rsi"},
+             {"rule_id": "w2", "scope": "H1.write", "text": "带数字", "source": "user"}]
+    d = replace(d, base_pack=replace(d.base_pack, values={**d.base_pack.values, "H1.write": rules}))
+    out = run_improver("u1", CASES, deps=d)
+    (text,) = imp.results[1]
+    assert "- H1.write｜现在：" in text and "w1 是以前自动加的，可以改或停用；w2 是学习者自己写的，不能动" in text
+    assert out.decision == "none" and len(imp.requests) == 2          # the second time it stands
+
+
+def test_the_candidate_said_again_is_that_candidate_and_another_change_is_not(pool, writer):
+    make_user(pool, "u1")
+    ops = [{"name": "H4.assistant.max_tool_calls", "value": 9}]
+    done = {"decision": "a", "spec_ops": [], "citations": ["signal:sig1"], "rationale": "x"}
+    imp = Improver(mturn(tc("propose", 1, kind="general", ops=ops, spec_ops=[], citations=["signal:sig1"], rationale="x")),
+                   mturn(tc("compose", 1, **done, ops=[{"name": "H4.assistant.max_tool_calls", "value": 8}])),
+                   mturn(tc("compose", 2, **done, ops=ops)))
+    d = deps(pool, imp)
+    d = replace(d, base_pack=replace(d.base_pack, values={**d.base_pack.values, "H4.assistant.max_tool_calls": 6}))
+    out = run_improver("u1", CASES, deps=d)
+    assert "和它不一样" in imp.results[2][0]
+    assert out.decision == "a" and [(o.name, o.value) for o in out.chosen.ops] == [("H4.assistant.max_tool_calls", 9)]

@@ -101,6 +101,8 @@ def applicability(case) -> str:
     """Missing inputs do not remove an assistant task from the required denominator."""
     if case.fixture:
         return "fixed_output"
+    if case.category == "tools":        # whether each tool is used right (tool_use), not how short the path is
+        return "tool_check"
     if any("organize" in step for step in case.steps):
         return "writer_task"
     if not any("say" in step for step in case.steps):

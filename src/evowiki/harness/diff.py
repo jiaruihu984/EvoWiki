@@ -18,6 +18,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from evowiki.agent.tool_helpers import validation_errors
 from evowiki.contracts.h1_rules import (
     DeltaOp,
     H1RuleError,
@@ -73,6 +74,11 @@ def _legacy_h1_source(name: str, sources: Mapping[str, str] | None) -> RuleSourc
     return "user"
 
 
+def _why(exc: Exception, model: type[BaseModel]) -> str:
+    """What is wrong with a rule, in words the improver can act on."""
+    return validation_errors(exc, model) if isinstance(exc, ValidationError) else str(exc)
+
+
 def is_h1_delta_list(value: object) -> bool:
     """True when `value` is a non-empty list/tuple carrying any DeltaOp (or dict with 'op')."""
     if not isinstance(value, (list, tuple)) or not value:
@@ -95,7 +101,7 @@ def _parse_h1_deltas(name: str, value: Sequence[object]) -> tuple[DeltaOp, ...]:
             try:
                 delta = DeltaOp.model_validate(raw)
             except (ValidationError, ValueError) as exc:
-                raise HarnessInvalid(f"{name} 的 DeltaOp 格式不合法：{exc}") from exc
+                raise HarnessInvalid(f"{name} 的规则改动写得不对：{_why(exc, DeltaOp)}") from exc
         else:
             raise HarnessInvalid(f"{name} 不能混用 DeltaOp 与其他规则条目格式")
         if delta.scope != name:
@@ -128,10 +134,21 @@ def _apply_h1_deltas(name: str, cur_items: tuple[RuleItem, ...],
 
 def _validate_h1_rule_list(name: str, cur_items: tuple[RuleItem, ...],
                            raw_items: Sequence[object]) -> Value:
+    # who wrote a rule and what it rests on are on record: filled in here, not asked of the improver
+    was = {it.rule_id: it for it in cur_items}
+    filled: list[object] = []
+    for raw in raw_items:
+        if isinstance(raw, Mapping):
+            prev = was.get(str(raw.get("rule_id")))
+            known = ({"source": prev.source, "evidence_ids": prev.evidence_ids} if prev is not None else {"source": "rsi"})
+            raw = {"scope": name, **known, **raw}
+            if raw.get("status") == "deprecate":
+                raw["status"] = "deprecated"
+        filled.append(raw)
     try:
-        new_items = parse_h1_value(name, raw_items)
+        new_items = parse_h1_value(name, filled)
     except (H1RuleError, ValidationError, ValueError) as exc:
-        raise HarnessInvalid(f"{name} 规则条目格式不合法：{exc}") from exc
+        raise HarnessInvalid(f"{name} 的规则写得不对：{_why(exc, RuleItem)}") from exc
     new_by_id: dict[str, RuleItem] = {}
     for it in new_items:
         if it.scope != name:
@@ -152,7 +169,7 @@ def _validate_h1_rule_list(name: str, cur_items: tuple[RuleItem, ...],
     for it in new_items:
         prev = cur_by_id.get(it.rule_id)
         if it.source == "user" and (prev is None or prev.source != "user"):
-            raise HarnessInvalid(f"{name} 中的规则 {it.rule_id} 禁止伪造 source=user")
+            raise HarnessInvalid(f"{name} 中的规则 {it.rule_id} 不是学习者写的，source 不能填 user（禁止伪造）；省略 source 就行，这条规则可以改")
     return validate(name, [it.model_dump(mode="json") for it in new_items])
 
 

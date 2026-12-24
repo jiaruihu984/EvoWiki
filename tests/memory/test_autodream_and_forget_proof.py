@@ -440,3 +440,24 @@ def test_p0_02_rsi_forget_session_item_delayed_and_user_isolation(pool, tmp_path
     # User B remains completely intact
     assert len(rsi.list_weak_signals("u_rsi_b")) == 2
     assert len(rsi.list_failed_mutations("u_rsi_b", now=NOW)) == 1
+
+
+def test_a_long_file_is_read_in_parts_and_not_rewritten_from_one_of_them():
+    from evowiki.agent.tools import ToolContext
+    from evowiki.memory.autodream import _build_dream_tools, _DreamStaging
+    from evowiki.memory.files_store import InMemoryMemoryFileStore
+    from evowiki.memory.markdown import AUTO_END, AUTO_START, PINNED_END, PINNED_START
+
+    files = InMemoryMemoryFileStore()
+    lines = "\n".join(f"- 第{i}条" + "字" * 700 for i in range(18))
+    files.put("u1", "math", f"# 数学\n{PINNED_START}\n- 他写的\n{PINNED_END}\n{AUTO_START}\n{lines}\n{AUTO_END}\n",
+              kind="topic", title="数学", actor="user", expected_version=0, now=NOW)
+    staging = _DreamStaging("u1", files, lambda: NOW)
+    tools = {t.spec.name: t for t in _build_dream_tools(staging=staging, pages=[], read=set())}
+    ctx = ToolContext(user_id="u1", session_id="s")
+    write = lambda: tools["write_memory_file"].run({"slug": "math", "auto_dreamed": "- 精简后"}, ctx)
+    first = tools["read_memory_file"].run({"slug": "math"}, ctx)
+    assert first.error is None and "part=2" in first.content and "第17条" not in first.content
+    assert "还没读第 2 部分" in write().error
+    assert "第17条" in tools["read_memory_file"].run({"slug": "math", "part": 2}, ctx).content
+    assert write().error is None

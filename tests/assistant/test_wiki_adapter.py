@@ -171,7 +171,7 @@ def test_read_page_on_a_page_not_written_yet_says_what_it_covers(wiki):
     assert out.sources[0].page_id == raw
     sec = tool.run({"section_id": "s1"}, ctx)
     assert sec.error is not None and "还没写" in sec.content
-    assert "找不到页面 pg_nope" in tool.run({"page_id": "pg_nope"}, ctx).content
+    assert "没有这个页面：pg_nope" in tool.run({"page_id": "pg_nope"}, ctx).content
     written = tool.run({"page_id": pid}, ctx)
     assert written.error is None and NOT_WRITTEN not in written.content
 
@@ -236,7 +236,7 @@ def test_service_with_wiki_ports_answers_and_applies_the_accepted_edit(wiki, tmp
     gw, _ = gateway(tmp_path, [
         ChatTurn(tool_calls=(ToolCall(id="c1", name="propose_page_edit", args={
             "kind": "add_section", "page_id": pid, "heading": "补充：z=-1", "cue": "z=-1 表示什么？", "answer": "比均值低一个标准差。",
-            "text": "z=-1 表示比均值低一个标准差。", "why": "刚问过", "paragraphs": []}),)),
+            "text": "z=-1 表示比均值低一个标准差。", "why": "刚问过", "paragraph_numbers": []}),)),
         ChatTurn(text="建议加一段")])
     deps = TurnDeps(gateway=gw, tools=WikiTools(repo), store=MemorySessionStore(),
                     data=WikiData(repo, clock), new_id=Ids(), clock=clock)

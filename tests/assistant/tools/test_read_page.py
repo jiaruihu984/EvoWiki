@@ -121,3 +121,19 @@ def test_an_unverified_check_is_not_claimed_to_be_generated(page, ctx):
     result = ReadPageTool(InMemoryPageStore({"u1": [current]})).run({"section_id": "s5"}, ctx)
     assert result.error is None and "确认题未就绪" in result.content
     assert "已生成" not in result.content and "答对" not in result.content
+
+
+def test_a_graph_node_id_is_told_apart_from_a_page(store, ctx):
+    """A model read_page("c40") for 「图谱里「水温」这个点」 and was only told there is no such page."""
+    r = ReadPageTool(store).run({"page_id": "c40"}, ctx)
+    assert "知识图谱里的点" in r.error and "read_graph" in r.error
+
+
+def test_a_points_id_reads_the_page_of_the_same_name(store, ctx):
+    """the context lists 「c25 咖啡豆选择」 and the page of that name was refused as 「不是页面」."""
+    from evowiki.agent.read_page import ReadPageTool
+    names = {"c25": "学会方差", "c26": "没有这一页"}
+    store.point_name = lambda _user, node: names.get(node)
+    r = ReadPageTool(store).run({"page_id": "c25"}, ctx)
+    assert r.error is None and "page_id=p2" in r.content
+    assert "不是页面" in ReadPageTool(store).run({"page_id": "c26"}, ctx).content

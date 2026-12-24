@@ -161,6 +161,22 @@ describe("WritesWatcher", () => {
     r.watcher.stop();
   });
 
+  it("a change too big for one answer reads every note again and still writes the new pages, not the deleted ones", async () => {
+    vi.useFakeTimers();
+    const r = rig();
+    const had = new Set(["a", "gone"]);
+    const sync = vi.fn((_id: string) => Promise.resolve(true));
+    let saved: number | undefined = 3;
+    r.host.changes = { load: () => saved, save: (n) => { saved = n; return Promise.resolve(); },
+      hadNote: () => had, noteSeen: (ids) => { for (const id of ids) had.add(id); },
+      changesSince: () => Promise.resolve({ seq: 5, pages: ["gone", "new"], truncated: true }), sync, dirty: new Set(), known: () => Promise.resolve(["a"]) };
+    r.watcher.start();
+    await tick(0);
+    expect(sync.mock.calls.map(([id]) => id)).toEqual(["a", "new"]);
+    expect(saved).toBe(5);
+    r.watcher.stop();
+  });
+
   it("retries restart recovery when the first stale-file sync fails", async () => {
     vi.useFakeTimers();
     const r = rig();

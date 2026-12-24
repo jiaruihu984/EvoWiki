@@ -29,6 +29,7 @@ import psycopg
 from dotenv import dotenv_values
 
 from evowiki.harness.evalset_redlines import USAGE_FILE_ENV, paid_product_usage
+from evowiki.runtime.llm import runtime_gateway_config
 from tests.llm_cases.evalset import graders, history, spec, trace, worlds
 from tests.llm_cases.evalset.spec import CATEGORIES, DATA, SEALED, TEST_PORT
 
@@ -84,6 +85,9 @@ def rig_up(lane: str, port: int) -> dict[str, str]:
                        cwd=ROOT, capture_output=True, text=True, errors="replace", check=False)
     if r.returncode != 0:
         raise SystemExit(f"migrate failed:\n{r.stdout}\n{r.stderr}")
+    with psycopg.connect(own, autocommit=True) as c:      # a stopped run's turns: recovery would go on with them beside this run's
+        if c.execute("select to_regclass('dbos.workflow_status')").fetchone()[0]:
+            c.execute("update dbos.workflow_status set status='CANCELLED' where status in ('PENDING', 'ENQUEUED')")
     log = (rig / "backend.log").open("ab")
     p = subprocess.Popen([py, "-m", "tests.llm_cases.evalset.backend", "--port", str(port)], env=child, cwd=ROOT,
                          stdout=log, stderr=subprocess.STDOUT,
@@ -136,6 +140,13 @@ def model_config(env: dict[str, str]) -> dict[str, str]:
     keys = ("EVOWIKI_RUNTIME_PROVIDER", "EVOWIKI_RUNTIME_MODEL", "EVOWIKI_RUNTIME_FAST_MODEL", "EVOWIKI_DEEP_MODEL",
             "EVOWIKI_VISION_MODEL", "EVOWIKI_RUNTIME_EFFORT", "EVOWIKI_RUNTIME_THINK_EFFORT", "EVOWIKI_DEEP_EFFORT")
     return {"model": env.get("EVOWIKI_RUNTIME_MODEL", ""), **{k: env.get(k, "") for k in keys}}
+
+
+def writer_of(env: dict[str, str], model: str = "") -> str:
+    """The provider whose answers this run grades: `--model provider/name`, else the runtime's. The judge comes from another."""
+    if "/" in model:
+        return model.split("/", 1)[0]
+    return runtime_gateway_config(env).generator.provider
 
 
 def wait_quiet(conn: psycopg.Connection, prefix: str) -> None:
@@ -197,7 +208,7 @@ def run_cases(a: argparse.Namespace) -> int:
         _usage_checkpoint("running", {"judge": cost}, run_id=run_id, dsn=dsn)
 
     tracked = bool(os.environ.get(USAGE_FILE_ENV))
-    judge = Judge(env, on_usage=checkpoint_judge if tracked else None)
+    judge = Judge(env, writer=writer_of(env, a.model), on_usage=checkpoint_judge if tracked else None)
     if tracked:
         checkpoint_judge(judge.spend())
     try:
@@ -347,6 +358,17 @@ def scorecard(a: argparse.Namespace) -> int:
     return 0
 
 
+def metrics(a: argparse.Namespace) -> int:
+    """Speed, tokens and cache, stability, path and outcome of a public run, from its traces. No model call."""
+    from tests.llm_cases.evalset import metrics as m
+
+    bundles = m.read_run(a.run_id)
+    if not bundles:
+        raise SystemExit(f"No traces of run {a.run_id}")
+    print(json.dumps(m.measure(bundles, m.read_relay(a.relay) if a.relay else None), ensure_ascii=False, indent=2))
+    return 0
+
+
 def rescore(a: argparse.Namespace) -> int:
     """Records → graders, from the trace files. No backend, no product model. A judge question that
     is new costs a judge call; an old one comes from the cache."""
@@ -355,7 +377,7 @@ def rescore(a: argparse.Namespace) -> int:
     runs = history.load()
     old = next(r for r in runs if r["run_id"] == a.run_id)
     by = {c.id: c for c in spec.load(language=old.get("language", "zh"))}
-    judge = Judge(env_file())
+    judge = Judge(env_file(), writer=(old.get("config") or {}).get("EVOWIKI_RUNTIME_PROVIDER") or "anthropic")
     cases: dict[str, dict] = {}
     for p in sorted(Path(old["trace"]["dir"]).rglob("*.json.gz")):
         b = trace.read(p)
@@ -365,6 +387,8 @@ def rescore(a: argparse.Namespace) -> int:
         checks = graders.grade(case, b["record"], judge)
         row = cases.setdefault(case.id, {"id": case.id, "category": case.category, "kind": case.kind, "trials": [], "failures": []})
         row["trials"].append(graders.passed(checks))
+        if any(c.undecided and not c.diagnostic for c in checks):
+            row["no_verdict"] = True
         if not row["trials"][-1]:
             row["failures"].append({"trial": b["trial"], "basis": "; ".join(c.basis for c in checks if not c.ok),
                                     "answer": graders.last_answer(b["record"])[:600]})
@@ -474,6 +498,9 @@ def main() -> int:
     card = sub.add_parser("scorecard", help="per-trial outcomes, tool paths and model rounds; offline")
     card.add_argument("run_id")
     card.add_argument("--current-budgets", action="store_true", help="also check current tool budgets offline")
+    met = sub.add_parser("metrics", help="speed, cache, stability, path and outcome of a run; offline")
+    met.add_argument("run_id")
+    met.add_argument("--relay", type=Path, default=None, help="relay.py's log: queueing apart from the model's own time")
     c = sub.add_parser("compare")
     c.add_argument("run_id", nargs="?")
     f = sub.add_parser("failures")
@@ -489,7 +516,7 @@ def main() -> int:
     sub.add_parser("prune")
     sub.add_parser("down").add_argument("--lane", default="evalset")
     a = ap.parse_args()
-    return {"run": run_cases, "rescore": rescore, "scorecard": scorecard, "compare": compare, "failures": failures, "show": show,
+    return {"run": run_cases, "rescore": rescore, "scorecard": scorecard, "metrics": metrics, "compare": compare, "failures": failures, "show": show,
             "sealed-init": sealed_init, "fixtures": fixtures, "seal": lambda _: __import__(
                 "tests.llm_cases.evalset.seal", fromlist=["x"]).run(), "prune": prune, "down": lambda x: rig_down(x.lane) or 0}[a.cmd](a)
 

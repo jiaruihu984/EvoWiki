@@ -214,7 +214,7 @@ def test_c05_hard_limits_reject_31st_entry_and_over_800_tokens_without_overwrite
     assert rec.version == 1
 
     # 31st entry via RememberTool -> rejected with structured merge_diff, existing untouched
-    res_31 = tool.run({"content": "第 31 条规则", "scope": "global"}, ctx)
+    res_31 = tool.run({"content": "第 31 条规则"}, ctx)
     assert res_31.error is not None
     assert res_31.data["code"] == "memory_limit_exceeded"
     assert res_31.data["reason"] == "pinned_entries"
@@ -241,7 +241,7 @@ def test_c05_hard_limits_reject_31st_entry_and_over_800_tokens_without_overwrite
     # Token overflow via RememberTool on fresh user -> rejected with merge_diff, existing untouched
     near_cap = render_memory_doc("全局记忆", user_pinned=f"- {'字' * 750}")
     rec2 = store.put("u_c05_tok", "MEMORY", near_cap, kind="index", actor="user", now=NOW)
-    res_tok = tool.run({"content": "测" * 100, "scope": "global"}, ToolContext(user_id="u_c05_tok", session_id="s1"))
+    res_tok = tool.run({"content": "测" * 100}, ToolContext(user_id="u_c05_tok", session_id="s1"))
     assert res_tok.error is not None
     assert res_tok.data["reason"] == "pinned_tokens"
     assert res_tok.data["merge_diff"]["diff"]
@@ -284,7 +284,7 @@ def test_c08_memory_tools_and_chinese_paraphrase_ngram_scrub():
     # RememberTool tags session provenance and ReadMemoryTool exposes sources_sessions cleanly
     files = InMemoryMemoryFileStore()
     ports = MemoryPorts(store=InMemoryMemoryStore(), embedder=None, sessions=MemorySessionStore(), clock=lambda: NOW, files=files)
-    res_rem = RememberTool(ports).run({"content": "备考拓扑学", "scope": "global"}, ToolContext(user_id="u1", session_id="sess_99"))
+    res_rem = RememberTool(ports).run({"content": "备考拓扑学"}, ToolContext(user_id="u1", session_id="sess_99"))
     assert res_rem.error is None
     assert res_rem.data["memory_delta"] == "- 备考拓扑学"
     stored = files.get("u1", "MEMORY")
@@ -384,8 +384,8 @@ def test_c08_pg_forget_erases_remember_entries_chinese_paraphrase_and_rolls_back
     )
     # Remember from S1 (must survive!) and S2 (must be erased!)
     rem_tool = RememberTool(ports)
-    assert rem_tool.run({"content": "来自保留会话的偏好", "scope": "global"}, ToolContext(user_id="u_c08", session_id="s_keep_1")).error is None
-    r_s2 = rem_tool.run({"content": "来自待删会话的隐私记住项", "scope": "global"}, ToolContext(user_id="u_c08", session_id="s_forget_2"))
+    assert rem_tool.run({"content": "来自保留会话的偏好"}, ToolContext(user_id="u_c08", session_id="s_keep_1")).error is None
+    r_s2 = rem_tool.run({"content": "来自待删会话的隐私记住项"}, ToolContext(user_id="u_c08", session_id="s_forget_2"))
     assert r_s2.error is None
     # Record tool entries with memory_delta in S2 (including one whose HTML comment was removed)
     sessions.append(
@@ -466,7 +466,7 @@ def test_a_topic_cannot_take_the_index_name_and_an_old_one_is_still_read():
     ports = SimpleNamespace(files=files, clock=lambda: now)
     ctx = ToolContext(user_id="u1", session_id="s1", page_id=None, user_words=())
     for name in ("MEMORY", "memory", "Index"):
-        out = RememberTool(ports).run({"content": "仅本课用英文", "scope": "topic", "topic_slug": name}, ctx)
+        out = RememberTool(ports).run({"content": "仅本课用英文", "topic_slug": name}, ctx)
         assert out.error and files.list_files("u1") == []
     files.put("u1", "memory", "# memory\n- 旧的主题\n", kind="topic", title="memory", actor="user",
               expected_version=0, now=now)

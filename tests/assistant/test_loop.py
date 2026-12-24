@@ -332,7 +332,7 @@ def test_system_prompt_is_the_core_prompt_without_standard_sections(tmp_path):
     deps, prov, _ = setup(tmp_path, [ChatTurn(text="答")])
     list(run_turn(deps, INFO, MessageIn(text="问")))
     system = prov.chat_calls[0].system
-    assert PROMPT_VERSION == "assistant@v90" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
+    assert PROMPT_VERSION == "assistant@v92" and prov.chat_calls[0].prompt_version == PROMPT_VERSION
     assert system.startswith(STYLE_HEADER + "\n")
     style, core = system.split(STYLE_END + "\n\n", 1)
     assert DEFAULT_LANGUAGE_STYLE in style
@@ -752,6 +752,23 @@ def test_a_second_draft_of_a_section_replaces_the_first(tmp_path):
     told = [e.payload["content"] for e in deps.store.entries("s1") if e.type == "tool"]
     assert first in told[1] and "替换" in told[1] and "替换" not in told[0]
     assert second not in st.decisions
+
+
+@pytest.mark.parametrize("second, replaced", [("刀盘怎么清洁", True), ("刀盘怎么调", False)])
+def test_a_new_section_drafted_twice_is_one_card(tmp_path, second, replaced):
+    """A model drafted 「刀盘怎么清洁」 twice in one turn; he confirmed both and the page had it twice."""
+    class Twice(FakeTool):
+        def run(self, args, ctx):
+            self.calls.append(args)
+            heading = "刀盘怎么清洁" if len(self.calls) == 1 else second
+            return ToolResult(content="已生成", proposal=ProposalDraft(
+                kind="add_section", page_id="p1", section_id="s1", heading=heading, text="t", why="w", cue="c", answer="a"))
+    deps, _, _ = setup(tmp_path, [ChatTurn(tool_calls=(call("propose_page_edit", 1),)),
+                                  ChatTurn(tool_calls=(call("propose_page_edit", 2),)),
+                                  ChatTurn(text="草稿等你确认")], ts=[Twice("propose_page_edit", "propose")])
+    ev = list(run_turn(deps, INFO, MessageIn(text="加一节")))
+    first = next(e.proposal_id for e in ev if e.type == "proposal")
+    assert fold(INFO, deps.store.entries("s1")).decisions == ({first: "rejected"} if replaced else {})
 
 
 def test_a_reteach_turn_reads_its_own_head_not_the_new_goal_one():

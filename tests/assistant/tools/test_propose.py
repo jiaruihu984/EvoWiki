@@ -13,7 +13,7 @@ from evowiki.goals.page_reader import InMemoryPageStore
 ADD = {"kind": "add_section", "section_id": "s2", "heading": "一个例子",
        "text": "身高 180，均值 170，标准差 5，z=2。", "why": "用户刚问过怎么算",
        "cue": "身高 180，均值 170，标准差 5，z 是多少？", "answer": "z=2。",
-       "cells": ["zscore.procedure"], "paragraphs": []}
+       "cells": ["zscore.procedure"], "paragraph_numbers": []}
 
 
 class RecordingStore:
@@ -49,7 +49,7 @@ def test_add_section_draft(store, ctx):
 
 def test_rewrite_needs_existing_section(store, ctx):
     t = ProposePageEditTool(store)
-    ok = t.run({**ADD, "kind": "rewrite_section", "section_id": "s1", "paragraphs": []}, ctx)
+    ok = t.run({**ADD, "kind": "rewrite_section", "section_id": "s1", "paragraph_numbers": []}, ctx)
     assert ok.error is None and ok.proposal.kind == "rewrite_section"
     assert t.run({**ADD, "kind": "rewrite_section", "section_id": None}, ctx).error
     assert t.run({**ADD, "kind": "rewrite_section", "section_id": "zz"}, ctx).error
@@ -120,7 +120,7 @@ SHORT = '这是五台虚构测试设备的网络示例。'
 
 def test_a_paragraph_draft_keeps_the_others_from_the_page(page, ctx):
     t = ProposePageEditTool(_with_body(page, NETWORK))
-    r = t.run({**REWRITE, "paragraphs": [1], "text": SHORT}, ctx)
+    r = t.run({**REWRITE, "paragraph_numbers": [1], "text": SHORT}, ctx)
     assert r.error is None
     assert r.proposal.text == NETWORK.replace(NETWORK.split("\n\n")[0], SHORT)
 
@@ -129,42 +129,42 @@ def test_full_draft_losing_part_of_unselected_last_paragraph_is_refused(page, ct
     t = ProposePageEditTool(_with_body(page, NETWORK))
     parts = NETWORK.split("\n\n")
     bad = "\n\n".join((SHORT, *parts[1:4], "因此必须同时保存五台设备的完整清单和四条连接。"))
-    r = t.run({**REWRITE, "paragraphs": [1], "text": bad}, ctx)
+    r = t.run({**REWRITE, "paragraph_numbers": [1], "text": bad}, ctx)
     assert r.proposal is None and "因此必须同时保存五台设备" in r.error
     # the first draft: the whole section's text gone, with the same scope
-    assert t.run({**REWRITE, "paragraphs": [1], "text": SHORT + "\n\n" + parts[1]}, ctx).proposal is None
+    assert t.run({**REWRITE, "paragraph_numbers": [1], "text": SHORT + "\n\n" + parts[1]}, ctx).proposal is None
 
 
 
 def test_the_whole_section_handed_back_with_every_other_paragraph_is_fine(page, ctx):
     t = ProposePageEditTool(_with_body(page, NETWORK))
     whole = "\n\n".join((SHORT, *NETWORK.split("\n\n")[1:]))
-    assert t.run({**REWRITE, "paragraphs": [1], "text": whole}, ctx).proposal.text == whole
+    assert t.run({**REWRITE, "paragraph_numbers": [1], "text": whole}, ctx).proposal.text == whole
 
 
 def test_what_he_asked_to_delete_goes(page, ctx):
     """「只留前两句」, 「删掉第二段」: the range says it, no words of his are read."""
     t = ProposePageEditTool(_with_body(page, "一句。两句。三句。\n\n第二段讲别的事情，要长一点才算。\n\n第三段。"))
-    cut = t.run({**REWRITE, "paragraphs": [1], "text": "一句。两句。"}, ctx)
+    cut = t.run({**REWRITE, "paragraph_numbers": [1], "text": "一句。两句。"}, ctx)
     assert cut.proposal.text == "一句。两句。\n\n第二段讲别的事情，要长一点才算。\n\n第三段。"
-    gone = t.run({**REWRITE, "paragraphs": [2], "text": ""}, ctx)
+    gone = t.run({**REWRITE, "paragraph_numbers": [2], "text": ""}, ctx)
     assert gone.proposal.text == "一句。两句。三句。\n\n第三段。"
-    assert t.run({**REWRITE, "paragraphs": [1, 2, 3], "text": ""}, ctx).proposal is None      # no section left
-    whole = t.run({**REWRITE, "paragraphs": [], "text": "全新的一节。"}, ctx)                  # 重讲: sentences may go
+    assert t.run({**REWRITE, "paragraph_numbers": [1, 2, 3], "text": ""}, ctx).proposal is None      # no section left
+    whole = t.run({**REWRITE, "paragraph_numbers": [], "text": "全新的一节。"}, ctx)                  # 重讲: sentences may go
     assert whole.proposal.text == "全新的一节。"
 
 
 def test_a_range_with_a_gap_keeps_the_gap(page, ctx):
     t = ProposePageEditTool(_with_body(page, "第一段。\n\n第二段不动。\n\n第三段。\n\n第四段。"))
-    assert "第二段不动" in t.run({**REWRITE, "paragraphs": [1, 3], "text": "新一。\n\n新三。"}, ctx).error
-    ok = t.run({**REWRITE, "paragraphs": [1, 3], "text": "新一。\n\n第二段不动。\n\n新三。"}, ctx)
+    assert "第二段不动" in t.run({**REWRITE, "paragraph_numbers": [1, 3], "text": "新一。\n\n新三。"}, ctx).error
+    ok = t.run({**REWRITE, "paragraph_numbers": [1, 3], "text": "新一。\n\n第二段不动。\n\n新三。"}, ctx)
     assert ok.proposal.text == "新一。\n\n第二段不动。\n\n新三。\n\n第四段。"
 
 
 def test_the_paragraph_scope_is_required_and_checked(page, ctx):
     t = ProposePageEditTool(_with_body(page, "第一段。\n\n第二段。"))
-    assert "paragraphs" in t.run({k: v for k, v in REWRITE.items() if k != "paragraphs"}, ctx).error
-    assert "只有 2 个" in t.run({**REWRITE, "paragraphs": [5]}, ctx).error
+    assert "paragraph_numbers" in t.run({k: v for k, v in REWRITE.items() if k != "paragraph_numbers"}, ctx).error
+    assert "只有 2 个" in t.run({**REWRITE, "paragraph_numbers": [5]}, ctx).error
 
 
 def test_a_blank_line_in_code_or_a_formula_divides_nothing():
@@ -176,34 +176,34 @@ def test_a_blank_line_in_code_or_a_formula_divides_nothing():
 @pytest.mark.parametrize("mark", ["$$k_i = 1$$", "$k=1$", "[上一页](#p:pg_1)", "![图](a.png)", "{{block:b1}}"])
 def test_a_mark_goes_only_when_named(page, ctx, mark):
     t = ProposePageEditTool(_with_body(page, f"讲一下 {mark} 这个东西。\n\n下一段不动。"))
-    args = {**REWRITE, "paragraphs": [1], "text": "讲一下这个东西。"}
+    args = {**REWRITE, "paragraph_numbers": [1], "text": "讲一下这个东西。"}
     assert mark in t.run(args, ctx).error
     assert t.run({**args, "removed": [mark]}, ctx).proposal is not None
     assert t.run({**args, "text": f"换个讲法 {mark}。"}, ctx).proposal is not None
     assert t.run({**args, "text": ""}, ctx).proposal is not None       # the whole paragraph, said by the call
-    whole = {**REWRITE, "paragraphs": [], "text": "全新。"}
+    whole = {**REWRITE, "paragraph_numbers": [], "text": "全新。"}
     assert mark in t.run(whole, ctx).error
 
 
 def test_a_formula_written_without_its_marks_is_the_same_formula(page, ctx):
     t = ProposePageEditTool(_with_body(page, "写成 $P(k)$ 这样。"))
-    assert t.run({**REWRITE, "paragraphs": [], "text": "写成 P(k) 这样，更清楚。"}, ctx).proposal is not None
+    assert t.run({**REWRITE, "paragraph_numbers": [], "text": "写成 P(k) 这样，更清楚。"}, ctx).proposal is not None
 
 
 def test_a_section_he_edited_keeps_its_sentences_in_a_whole_rewrite(page, ctx):
     t = ProposePageEditTool(_with_body(page, "原来一句。\n\n我手改的一句：孤立节点的度是 0。", pinned=True))
-    whole = {**REWRITE, "paragraphs": [], "text": "重讲的一节。"}
+    whole = {**REWRITE, "paragraph_numbers": [], "text": "重讲的一节。"}
     assert "我手改的一句" in t.run(whole, ctx).error
     assert t.run({**whole, "text": "重讲的一节。我手改的一句：孤立节点的度是 0。原来一句。"}, ctx).proposal is not None
     assert t.run({**whole, "removed": ["原来一句。", "我手改的一句：孤立节点的度是 0。"]}, ctx).proposal is not None
-    assert t.run({**whole, "paragraphs": [1], "text": "新的一句。"}, ctx).proposal is not None     # he named that paragraph
+    assert t.run({**whole, "paragraph_numbers": [1], "text": "新的一句。"}, ctx).proposal is not None     # he named that paragraph
     asked = ctx.model_copy(update={"current_words": ("这一节重讲一下",)})
     assert t.run(whole, asked).proposal is not None             # he asked for the section anew
 
 
 def test_two_prices_on_a_line_are_no_formula(page, ctx):
     t = ProposePageEditTool(_with_body(page, "票价从 $10 涨到了 $20，涨了一倍。"))
-    assert t.run({**REWRITE, "paragraphs": [], "text": "票价从 $10 涨到 $20。"}, ctx).proposal is not None
+    assert t.run({**REWRITE, "paragraph_numbers": [], "text": "票价从 $10 涨到 $20。"}, ctx).proposal is not None
 
 
 def test_a_section_he_edited_by_hand_says_so_in_the_outline_and_the_draft(page, ctx):
@@ -214,7 +214,7 @@ def test_a_section_he_edited_by_hand_says_so_in_the_outline_and_the_draft(page, 
     store = InMemoryPageStore({"u1": [hand]})
     outline = ReadPageTool(store).run({}, ctx).content
     assert PINNED in next(ln for ln in outline.splitlines() if ln.startswith("- s1")) and outline.count(PINNED) == 1
-    args = {**ADD, "kind": "rewrite_section", "section_id": "s1", "cells": ["zscore.purpose"], "paragraphs": [1]}
+    args = {**ADD, "kind": "rewrite_section", "section_id": "s1", "cells": ["zscore.purpose"], "paragraph_numbers": [1]}
     r = ProposePageEditTool(store).run(args, ctx)
     assert r.proposal is not None and PINNED in r.content
     assert PINNED not in ProposePageEditTool(store).run({**args, "section_id": "s2", "cells": ["zscore.procedure"]}, ctx).content
@@ -224,3 +224,51 @@ def test_a_body_handed_back_with_the_section_heading_loses_only_that_line():
     assert without_heading("## 新标题\n\n正文\n\n## 小节", "新标题") == "正文\n\n## 小节"
     assert without_heading("## 别的\n\n正文", "新标题") == "## 别的\n\n正文"
     assert without_heading("新标题\n\n正文", "新标题") == "新标题\n\n正文"
+
+
+def test_the_numbers_field_says_what_it_takes_and_starts_at_one(page, ctx):
+    """Named `paragraphs` it was filled with text, then counted from 0 (eval run 12231157a734)."""
+    t = ProposePageEditTool(_with_body(page, "第一段。\n\n第二段。"))
+    field = t.spec.parameters["properties"]["paragraph_numbers"]
+    assert {"type": "integer", "minimum": 1} in [b.get("items") for b in field["anyOf"]]
+    for bad in ([0], ["新的一段"]):
+        assert "paragraph_numbers.0" in t.run({**REWRITE, "paragraph_numbers": bad}, ctx).error
+
+
+def test_a_rewrite_takes_what_it_left_out_from_the_section(page, ctx):
+    tool = ProposePageEditTool(_with_body(page, "第一段。\n\n第二段讲别的。"))
+    heading = page.outline.sections[0].heading if hasattr(page, "outline") else "s1"
+    args = {"kind": "rewrite_section", "section_id": heading, "text": "新的第一段。", "why": "x"}
+    r = tool.run(args, ctx)                          # which paragraphs? nothing says: never the whole section
+    assert r.proposal is None and "1「第一段" in r.error and "2「第二段" in r.error
+    r = tool.run({**args, "paragraph_numbers": 1}, ctx)
+    assert r.error is None, r.content
+    assert r.proposal.text == "新的第一段。\n\n第二段讲别的。" and r.proposal.heading and r.proposal.cue
+    said = ctx.model_copy(update={"current_words": ("把这一节整个重写",)})
+    assert tool.run(args, said).proposal.text == "新的第一段。"
+    assert "heading" in tool.run({"kind": "add_section", "text": "x", "why": "x"}, ctx).error
+
+
+def test_how_the_model_writes_a_value_is_no_reason_to_send_it_back(page, ctx):
+    tool = ProposePageEditTool(_with_body(page, "第一段。\n\n第二段。"))
+    for written in ("[1]", "1", [1], 1):
+        assert tool.run({**REWRITE, "text": "新的。", "paragraph_numbers": written}, ctx).error is None, written
+
+
+def test_a_sentence_put_at_the_end_leaves_the_section_word_for_word(page, ctx):
+    """「第二节最后补一句」: both models copied the section back or changed a middle paragraph."""
+    old = "第一段讲的是定义。\n\n第二段讲的是例子，比较长。"
+    tool = ProposePageEditTool(_with_body(page, old))
+    args = {"kind": "append_to_section", "section_id": "s1", "text": "沿着边走得到，就叫连通。", "why": "x"}
+    r = tool.run(args, ctx)
+    assert r.error is None, r.content
+    assert r.proposal.kind == "rewrite_section" and r.proposal.text == old + "\n\n沿着边走得到，就叫连通。"
+    assert "原文" in tool.run({**args, "text": old + "\n\n补的。"}, ctx).error
+    assert tool.run({**args, "section_id": None}, ctx).proposal is None
+
+
+def test_a_draft_that_changes_nothing_is_refused(store, ctx):
+    old = store.get("u1", "p1").page.texts["s2"].body
+    r = ProposePageEditTool(store).run({"kind": "rewrite_section", "section_id": "s2", "text": old,
+                                        "paragraph_numbers": [], "why": "删掉第二段"}, ctx)
+    assert r.error is not None and "什么都没改" in r.content and r.proposal is None

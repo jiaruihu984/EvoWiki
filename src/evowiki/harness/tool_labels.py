@@ -61,7 +61,6 @@ ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         "write_page": "给某个点写新的一页",
         "cheat_sheet": "做速查页",
         "reorder_path": "调整学习路径的顺序",
-        "postpone": "把路径上的某些页往后放",
         "set_deadline": "设考试或截止日期",
         "new_goal": "开新的学习目标",
         "edit_goal_blocks": "按你说的改新目标的分块",

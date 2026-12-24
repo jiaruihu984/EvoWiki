@@ -84,7 +84,7 @@ def test_assistant_end_to_end_over_postgres(services, tmp_path):
                              ToolCall(id="c2", name="read_page", args={}))),
         ChatTurn(tool_calls=(ToolCall(id="c3", name="propose_page_edit", args={
             "kind": "add_section", "heading": "补充：z=-1", "text": "比均值低一个标准差。", "cue": "z=-1 表示什么？", "answer": "比均值低一个标准差。",
-            "paragraphs": [],
+            "paragraph_numbers": [],
             "why": "刚问过"}),)),
         ChatTurn(text="z=-1 表示比均值低一个标准差。")])
     asks = []

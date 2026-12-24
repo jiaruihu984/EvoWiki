@@ -106,7 +106,8 @@ BAND_LABEL = {"known": "确定会", "likely": "可能会", "shaky": "模糊", "g
 
 
 def k_text(kview: KView, concept_ids: Sequence[str],
-           names: Mapping[str, str] | None = None) -> str:
+           names: Mapping[str, str] | None = None,
+           labels: Mapping[str, str] = BAND_LABEL) -> str:
     """The page's K as the LLM reads it (artifact v5 `kText`, without subitems)."""
     lines: list[str] = []
     for c in concept_ids:
@@ -116,6 +117,6 @@ def k_text(kview: KView, concept_ids: Sequence[str],
             cell = f"{c}.{a.value}"
             b = kview.cell(cell)
             ev = "；".join([n.text for n in notes if n.cell == cell][-2:])
-            lines.append(f"  - {cell} {ASPECT_LABEL[a]}：{BAND_LABEL[b.band.value]}，"
+            lines.append(f"  - {cell} {ASPECT_LABEL[a]}：{labels[b.band.value]}，"
                          f"m={b.m:.2f} u={b.u:.2f}" + (f"（{ev}）" if ev else ""))
     return "\n".join(lines)

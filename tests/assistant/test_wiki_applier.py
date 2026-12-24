@@ -437,13 +437,13 @@ def test_accept_over_http_applies_or_reports_the_reason(env, page, tmp_path):
     c = client(repo, tmp_path, [
         ChatTurn(tool_calls=(ToolCall(id="c1", name="propose_page_edit", args={
             "kind": "add_section", "section_id": "s2", "heading": "补充：z=-1", "cue": "z=-1 表示什么？", "answer": "低一个标准差。",
-            "text": "z=-1 表示比均值低一个标准差。", "why": "刚问过", "paragraphs": []}),)),
+            "text": "z=-1 表示比均值低一个标准差。", "why": "刚问过", "paragraph_numbers": []}),)),
         ChatTurn(text="建议加一段"),
         # the second session on this page first closes the first one (one summary call)
         '{"handoff": {"summary": "问了 z，建议加一段"}, "learning": {}}',
         ChatTurn(tool_calls=(ToolCall(id="c2", name="propose_page_edit", args={
             "kind": "rewrite_section", "section_id": "s3", "heading": "标准差", "cue": "σ 量什么？", "answer": "离散程度。",
-            "text": "新讲法", "why": "更清楚", "paragraphs": []}),)),
+            "text": "新讲法", "why": "更清楚", "paragraph_numbers": []}),)),
         ChatTurn(text="建议改写")])
     ok = proposal(c, page)
     out = c.post(f"/assistant/proposals/{ok}/accept", headers=U1).json()

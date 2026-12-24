@@ -43,7 +43,7 @@ def test_truncated_and_tool_caps():
 
 
 def test_repeated_error_finishes_batch():
-    spec, _ = make_spec(stop_on_repeated_error=("boom", 2))
+    spec, _ = make_spec(stop_on_repeated_error=(("boom", 2),))
     _, result = run(spec, Script(reply(tc("boom"), tc("boom", 2), tc("echo"))))
     assert result.stop == "repeated_error" and tool_pairs_intact(result.messages)
     assert result.messages[-1].is_error and result.tool_calls == 2

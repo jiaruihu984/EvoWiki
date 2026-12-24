@@ -33,7 +33,7 @@ from evowiki.agent.tool_helpers import (
 from evowiki.agent.tools import Source, ToolContext, ToolResult
 
 DESCRIPTION = ("读取一个网页（http/https）的正文纯文本，最多 6000 字。用户给了链接、或搜索摘要不够"
-               "需要看原文时用。不能访问本机和内网地址。返回标题、最终地址和正文。")
+               "需要看原文时用。不能访问本机和内网地址。不要拿它打开搜索引擎的结果页：要搜索用 web_search，没有这个工具就说现在不能搜索。返回标题、最终地址和正文。")
 
 DEFAULT_PORTS = frozenset({80, 443, 8080, 8443})
 TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain", "text/markdown",
@@ -505,7 +505,7 @@ def _decode(f: Fetched) -> tuple[str, str]:
 class Args(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    url: str = Field(min_length=1, max_length=2000)
+    url: str = Field(min_length=1, max_length=2000, description="网页的完整地址，以 http:// 或 https:// 开头")
 
 
 class FetchUrlTool:

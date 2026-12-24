@@ -4,6 +4,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from evowiki.agent.tools import ToolContext
+from evowiki.assistant.tools import names
 from evowiki.belief.aspects import AspectKView
 from evowiki.contracts.intake import IntakeError
 from evowiki.conversation.status_line import blocks_step_line, reading_step_line
@@ -53,7 +54,7 @@ class NewGoalArgs(_A):
         "他为这个目标说过的其他原话，逐句一字不改地照抄（条件、会什么、不会什么）；他已经放下的"
         "旧请求不抄；没有就省略"))
     source_ids: list[str] = Field(default_factory=list, max_length=5,
-                                  description="这次会话里用户上传的资料 id（要按它学或读懂它时）")
+                                  description="要按它学或读懂它的资料：标题或 id（见「本会话的附件」或 list_sources）；没用到资料就省略")
     use: Literal["reference", "follow", "understand"] | None = Field(default=None, description=(
         "附了资料时，他说了怎么用它才写：reference=只当参考（按目标本身分块，资料只用来对照），"
         "follow=按这份资料的顺序学，understand=带他读懂这一篇（仅限 1 份资料）；他没说就省略"))
@@ -86,6 +87,8 @@ def _new_goal(a: NewGoalArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -
     read is waited for, and a text-first PDF is parsed first (`_await_materials`), because the
     blocks and units attach to its sections: the turn's status line shows that wait."""
     ids = list(dict.fromkeys(s.strip() for s in a.source_ids if s.strip()))
+    if d.sources is not None:
+        ids = list(dict.fromkeys(names.source_id(d.sources, ctx.user_id, s) for s in ids))
     goal = a.goal.strip()
     words = list(dict.fromkeys(w.strip() for w in a.words if w.strip()))
     if any(not quoted_in(w, ctx.user_words) for w in words):
@@ -344,7 +347,7 @@ def _edit_reading(a: EditReadingArgs, snap: Snapshot, ctx: ToolContext, d: Actio
 
 
 class MarkSourceUseArgs(_A):
-    source_id: str = Field(min_length=1, description="附件或资料的 source_id（见「本会话的附件」或 list_sources）")
+    source_id: str | None = Field(default=None, description="哪份资料（标题或 id）；省略=他只有一份资料时就是它")
     use: Literal["exam", "learn", "understand"] = Field(description=(
         "exam=往年题 / 真题；learn=收进资料以后学（要读懂一篇是开目标，用 new_goal，不要只在这里标 understand）"))
 
@@ -356,8 +359,8 @@ def _mark_source_use(a: MarkSourceUseArgs, snap: Snapshot, ctx: ToolContext,
                      d: ActionDeps) -> Plan:
     if d.sources is None:
         raise Refused("现在看不到资料")
-    src = d.sources.get(ctx.user_id, a.source_id)
+    src = d.sources.get(ctx.user_id, names.source_id(d.sources, ctx.user_id, a.source_id))
     if src is None:           # another user's or a deleted source reads exactly like an unknown one
         raise Refused(f"没有这份资料：{a.source_id}")
     return Plan(kind="source_use", title=_clip_title(f"将《{src.title}》标记为{_USE_ZH[a.use]}"),
-                content={"source_id": a.source_id, "use": a.use, "session_id": ctx.session_id})
+                content={"source_id": src.source_id, "use": a.use, "session_id": ctx.session_id})

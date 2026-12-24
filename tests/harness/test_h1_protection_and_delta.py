@@ -462,3 +462,27 @@ def test_h1_undo_refuses_to_wipe_later_user_edit_in_postgres(pool):
     kept_pure = parse_h1_value("H1.write", rolled.values["H1.write"])
     assert [it.text for it in kept_pure] == ["回答先给结论", "保留关键公式推导"]
     assert all(it.source == "user" for it in kept_pure)
+
+
+def test_a_whole_list_without_sources_keeps_who_wrote_each_rule():
+    """The model says what changes; whose rule it is comes from the record (a list without `source` was
+    refused as forging the learner's)."""
+    u1, r1 = _item("r_u1", "回答先给结论", source="user"), _item("r_rsi1", "分步编号", source="rsi")
+    pack = HarnessPack(1, {"H1.assistant": [u1, r1]})
+    diff = PackDiff((KeyOp("H1.assistant", [
+        {"rule_id": "r_u1", "text": "回答先给结论"},
+        {"rule_id": "r_rsi1", "text": "分步编号", "status": "deprecate"},
+        {"rule_id": "r_new", "text": "少用英文"}]),))
+    assert refuse(diff, pack, sources={}, defaults={}) is None
+    got = {i["rule_id"]: (i["source"], i["status"]) for i in apply_diff(pack, diff).values["H1.assistant"]}
+    assert got == {"r_u1": ("user", "active"), "r_rsi1": ("rsi", "deprecated"), "r_new": ("rsi", "active")}
+    # his own rule still cannot be changed this way
+    bad = PackDiff((KeyOp("H1.assistant", [{"rule_id": "r_u1", "text": "先举例"}]),))
+    assert refuse(bad, pack, sources={}, defaults={}) is not None
+
+
+def test_a_rule_change_missing_a_field_says_which():
+    pack = HarnessPack(1, {"H1.assistant": [_item("r_rsi1", "分步编号", source="rsi")]})
+    with pytest.raises(HarnessInvalid, match="缺少 reason") as e:
+        apply_diff(pack, PackDiff((KeyOp("H1.assistant", [{"op": "update", "rule_id": "r_rsi1", "text": "先总后分"}]),)))
+    assert "pydantic" not in str(e.value)

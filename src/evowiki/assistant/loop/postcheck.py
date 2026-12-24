@@ -69,6 +69,8 @@ CARD_WORDS = frozenset({"why", "heading", "text", "cue", "answer", "title", "que
 DRAFT_TRIES = 3     # refusals of one tool on one section in one turn; then that draft is shut and the answer says nothing was made
 DRAFT_STOP = "这一轮退回太多次了，不要再试。告诉他这次没有生成草稿、原因是什么，什么都没有改。"
 
+SAME_ERROR_STOP = "（同一个错误已经连着 {n} 次，这一轮不要再调这个工具。告诉他这件事没做成、原因是什么。）"
+
 
 def card_words(args: Any, shown: bool = False) -> Iterator[str]:
     """The words of a tool's arguments he would read on its card; ids and names to call back are not."""
@@ -92,19 +94,26 @@ class CheckedTool:
     def __init__(self, tool: Tool, leaks: Callable[[str, dict[str, Any]], list[str]]) -> None:
         self._tool, self._leaks = tool, leaks
         self._refused: dict[tuple[Any, Any], int] = {}
+        self._same: tuple[str, int] = ("", 0)      # the last error and how many times in a row
         self.spec = tool.spec
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._tool, name)
 
     def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        if self._same[1] >= DRAFT_TRIES and self.spec.name != "propose_page_edit":     # that one counts by section
+            return fail(self._same[0] + SAME_ERROR_STOP.format(n=self._same[1]))
         what = (args.get("page_id"), args.get("section_id"))    # a whole page's sections are drafts of their own
         if self._refused.get(what, 0) >= DRAFT_TRIES:
             return fail(DRAFT_STOP)
         if ids := self._leaks("\n".join(card_words(args)), args):
             self._refused[what] = self._refused.get(what, 0) + 1
-            return fail(f"卡片上的文字里有内部编号或工具名 {'、'.join(ids)}，他看不懂。用名字写，再调用一次。")
+            where = [k for k, v in args.items() if any(i in w for w in card_words({k: v}) for i in ids)]
+            return fail(f"{'、'.join(where) or '卡片'} 里有内部编号或工具名 {'、'.join(ids)}，他看不懂。"
+                        f"只改这里，换成他看得懂的话，其余参数不变，再调用一次。")
         result = self._tool.run(args, ctx)
+        error = result.error or ""
+        self._same = (error, self._same[1] + 1 if error == self._same[0] else 1) if error else ("", 0)
         if result.error is not None and self.spec.name == "propose_page_edit":
             self._refused[what] = self._refused.get(what, 0) + 1
         return result
@@ -122,7 +131,8 @@ def _answer_checks(
         """What the page and the graph know of ids (a recorded step, read only when a word
                 of the text could be one). `literal`: the words of the page's text."""
         def read() -> dict[str, Any]:
-            view = deps.data.page(info.user_id, about_page[0]) if about_page[0] else None
+            find_page = getattr(deps.data, "page_named", deps.data.page)     # a call may name it by title
+            view = find_page(info.user_id, about_page[0]) if about_page[0] else None
             of_nodes = getattr(deps.data, "node_names", None)
             return {"nodes": of_nodes(info.user_id) if of_nodes else {},
                     "sections": [(s.section_id, s.heading) for s in view.sections] if view else [],

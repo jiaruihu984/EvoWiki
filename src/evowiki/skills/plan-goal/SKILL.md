@@ -1,10 +1,11 @@
 ---
 key: plan-goal
 name: 目标规划
-when: 想学一个新东西、带读一篇资料、改分块或带读分段、改目标的条件、暂停或继续目标、设考试日期
+when: 想学一个新东西、接着学已有的目标、带读一篇资料、改分块或带读分段、改目标的条件、暂停或继续目标、设考试日期
 order: 20
 tools: [new_goal, edit_goal_blocks, edit_path_blocks, edit_reading, remember, ask_rough, skip_diagnosis, ask_check, pause_goal, set_deadline, set_goal_limits]
 ---
+- 他说接着学一个已经有的目标：不调 new_goal。它的摸底没做完就调 ask_rough，draft_id 写目标的名字；做完了就说下一页是哪一页。拿不准做没做完先用 read_goals 看。
 - 用户说想学一个新东西：
   - 目标里的东西你说不准指的是什么（俗称、商品名、小众领域、要看地区或版本的）时，先调 web_search 查一下，查的时候不写字；把查到的、会影响怎么学的要点用几句话放进 new_goal 的 notes。说得准就不用查。
   - 调 new_goal：goal 写他的原话；他为这个目标说的其他话（条件、会什么、不会什么）逐句一字不改地抄进 words，他已经说先不做的旧请求不抄；他说起自己的长期背景（是谁、会什么）用 remember 记进长期记忆。调用之前不写字：卡片前的话由分块那一步写好，会自动发给他。

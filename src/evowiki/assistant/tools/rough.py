@@ -27,6 +27,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from evowiki.agent.refs import Named, NotNamed, find, only
 from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import Pause, Reply, ToolContext, ToolResult
 from evowiki.assistant.tools.check import NO_PICK, NOT_PLANNED, next_line, open_pick, start_line
@@ -46,7 +47,7 @@ GRID_AGAIN = "他话里有问题就先在回答里写出答案；然后调 ask_r
 TYPED_PURPOSE = "goals.rough_typed"
 CHOICE_PURPOSE = "goals.check_typed"
 CHOICE_VERSION = "check_typed@v1"
-TYPED_VERSION = "rough_typed@v4"   # v4: his words are content, one mark per number
+TYPED_VERSION = "rough_typed@v5"   # v5: the block he starts from
 NO_DIAGNOSIS = f"{NO_PICK}：这个目标不用摸底，或者摸底已经结束了"
 Mark = Literal["know", "partly", "dont"]
 MARK_ZH: dict[str, str] = {"know": "掌握", "partly": "熟悉", "forgot": "学过但忘了", "dont": "不会"}
@@ -56,7 +57,7 @@ class RoughArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     draft_id: str | None = Field(default=None, max_length=200,
-                                 description="摸底草稿 id；省略=他现在正在进行的摸底")
+                                 description="给哪个目标摸底：目标的名字或草稿 id；省略=他现在正在进行的摸底")
 
 
 class RoughBlock(BaseModel):
@@ -86,7 +87,8 @@ class RoughReply(BaseModel):
 class SkipArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    draft_id: str = Field(max_length=200, description="要结束的摸底草稿 id，工具结果或上下文里给的那个")
+    draft_id: str | None = Field(default=None, max_length=200, description=(
+        "结束哪个目标的摸底：目标的名字或草稿 id；省略=只有一个摸底在进行时就是它"))
     start_from: str | None = Field(default=None, max_length=120,
                                    description="他说了从哪一块开始时：那一块的名字，照分块上的写")
 
@@ -105,12 +107,15 @@ class TypedMarks(BaseModel):
     marks: list[TypedMark] = Field(default_factory=list, max_length=60,
                                    description="他明确说到掌握情况的主题列表；没说会不会就给 []")
     stop: bool = Field(default=False,
-                       description="他说不问了、开始吧、直接学，且没说从哪一块开始时为 true；否则 false")
+                       description="他说不问了、不摸底、开始吧、直接学时为 true；否则 false")
+    start: int = Field(default=0, description="他说从哪个主题开始学时，那个主题的序号；没说从哪个开始，或他说的不在列表里，为 0")
+    start_elsewhere: bool = Field(default=False, description="他说了从哪里开始学，但说的不在列表里时为 true")
 
 
-def read_typed(gw: Any, user_id: str, said: str, blocks: list[tuple[str, str]]) -> tuple[dict[str, str], bool]:
+def read_typed(gw: Any, user_id: str, said: str, blocks: list[tuple[str, str]]) -> tuple[dict[str, str], bool, str]:
     """What he typed instead of marking the grid, as the grid's marks (the same slots, filled by one constrained call):
-    only what he stated, and whether he said to stop asking. A model failure is no marks: the caller says nothing was recorded."""
+    only what he stated, whether he said to stop asking, and the block he then starts from ("" = he named none; a
+    place that is no block of these is no stop here: the assistant has to see to it). A model failure is no marks: the caller says nothing was recorded."""
     listing = "\n".join(f"{i}. {name}" for i, (_, name) in enumerate(blocks, 1))
     request = LLMRequest(
         purpose=TYPED_PURPOSE, prompt_version=TYPED_VERSION, subject=f"user:{user_id}",
@@ -119,14 +124,17 @@ def read_typed(gw: Any, user_id: str, said: str, blocks: list[tuple[str, str]]) 
                "mark：know=会、掌握；partly=熟悉、大概知道、做过一些；forgot=学过但忘了；dont=没学过、不会。"
                "他说到一个主题里的一部分，按这部分记这个主题，同一主题说法不同时记更低的。"
                "「其他都没碰过」这样的话算剩下的每一个主题。他没说自己会不会（比如提问、说不确定、说不用摸底、说从哪里开始）就给空列表。"
-               "他说不问了、开始吧、直接学，又没说从哪一块开始：stop 写 true。"
-               '只回复 JSON：{"marks":[{"n":1,"mark":"dont"}],"stop":false}')
+               "他说不问了、不摸底、开始吧、直接学：stop 写 true。"
+               "他说了从哪个主题开始学：start 写那个主题的序号；说的不在上面的列表里，start 写 0、start_elsewhere 写 true；没说从哪里开始，start 写 0。"
+               '只回复 JSON：{"marks":[{"n":1,"mark":"dont"}],"stop":false,"start":0,"start_elsewhere":false}')
     try:
         reply, _ = gw.call("generator", request, TypedMarks)
     except (ValueError, LLMUnavailable, *LLM_UNAVAILABLE, *LLM_FAILURES, *LLM_BUDGET) as exc:
         log.warning("typed diagnosis marks not read: %s", exc)
-        return {}, False
-    return {blocks[m.n - 1][0]: m.mark for m in reply.marks if 1 <= m.n <= len(blocks)}, reply.stop
+        return {}, False, ""
+    start = blocks[reply.start - 1][1] if 1 <= reply.start <= len(blocks) else ""
+    stop = reply.stop and (bool(start) or not (reply.start or reply.start_elsewhere))
+    return {blocks[m.n - 1][0]: m.mark for m in reply.marks if 1 <= m.n <= len(blocks)}, stop, start if stop else ""
 
 
 class TypedChoice(BaseModel):
@@ -182,7 +190,7 @@ def record_typed(repo: Repo, gateway: Callable[[str], Any], clock: Callable[[], 
     if not blocks:
         return None
     gw = gateway(ctx.user_id)
-    marks, stop = read_typed(gw, ctx.user_id, said, blocks)
+    marks, stop, start = read_typed(gw, ctx.user_id, said, blocks)
     if not marks and not stop:
         return None
     shown = dict(blocks)
@@ -202,13 +210,43 @@ def record_typed(repo: Repo, gateway: Callable[[str], Any], clock: Callable[[], 
         head += ("他打字说的已记下：" + "；".join(f"「{shown[b]}」{MARK_ZH[v]}" for b, v in marks.items())
                  + "。这几块不要再问。")
     if stop:
-        return ToolResult(content=head + "摸底结束了，内容在页面里讲，这里不讲。" + start_line(repo, ctx.user_id, res.map_id, clock()), summary="摸底")
+        moved = _start_from(repo, ctx.user_id, res.map_id, start, clock(), new_id)
+        return ToolResult(content=head + "摸底结束了，内容在页面里讲，这里不讲。" + moved + start_line(repo, ctx.user_id, res.map_id, clock()), summary="摸底")
     if res.open and on_grid and (left := rough_blocks(repo.load(ctx.user_id), draft_id, clock())) is not None and left[1]:
         return ToolResult(content=head + GRID_AGAIN.format(n=len(left[1])), summary="摸底", data={"next_question_required": True})
     if res.open:
         ask = "他话里还问了别的就先答，答完接着问下面这题。" if marks else ""
         return ToolResult(content=head + ask + next_line(repo.load(ctx.user_id), draft_id), summary="摸底", data={"next_question_required": True})
     return ToolResult(content=head + "摸底结束。" + start_line(repo, ctx.user_id, res.map_id, clock()), summary="摸底")
+
+
+def _start_from(repo: Repo, user_id: str, map_id: str | None, name: str | None, now: datetime, new_id: Callable[[str], str]) -> str:
+    """The block he starts from goes first; what to tell him when it could not."""
+    if not name or not map_id:
+        return ""
+    from evowiki.assistant.tools.path_blocks import put_first
+    try:
+        put_first(repo, user_id, map_id, name, now, new_id)
+    except (WikiConflict, WikiInvalid, LookupError) as exc:
+        return f"「{name}」没有排到最前面：{exc}。如实告诉他。"
+    return ""
+
+
+def draft_of(state: Any, ref: str | None, *, alone: bool = False) -> str | None:
+    """The diagnosis `ref` names: a draft id, or the goal it belongs to. Left out: None (the newest
+    open one), or with `alone` the only open one (several: refused, listed)."""
+    if ref is not None and ref in state.drafts:
+        return ref
+    if ref is None and not alone:
+        return None
+    open_ = []
+    for did, draft in state.drafts.items():
+        m = state.maps.get(draft.map_id) if draft.map_id else None
+        if did not in state.closed_drafts and draft.rounds:
+            open_.append(Named(did, tuple(dict.fromkeys(x for x in (m and m.title, m and m.goal, draft.goal) if x))))
+    if not open_:
+        raise NotNamed(NO_DIAGNOSIS)
+    return only(open_, "进行中的摸底", "draft_id") if ref is None else find(ref, open_, "进行中的摸底")
 
 
 class SkipDiagnosisTool:
@@ -227,27 +265,22 @@ class SkipDiagnosisTool:
 
     def _skip(self, a: SkipArgs, ctx: ToolContext) -> ToolResult:
         from evowiki.wikiapp.goal.lifecycle import stop_draft
+        draft_id = draft_of(self._repo.load(ctx.user_id).state, a.draft_id, alone=True)
         try:
-            res = stop_draft(self._repo, self._gateway(ctx.user_id), ctx.user_id, a.draft_id,
+            res = stop_draft(self._repo, self._gateway(ctx.user_id), ctx.user_id, draft_id,
                              now=self._clock(), new_id=self._new_id)
         except (WikiConflict, WikiInvalid, LookupError) as exc:
             return fail(f"摸底没有结束：{exc}")
-        moved = ""
-        if a.start_from and res.map_id:
-            from evowiki.assistant.tools.path_blocks import put_first
-            try:
-                put_first(self._repo, ctx.user_id, res.map_id, a.start_from, self._clock(), self._new_id)
-            except (WikiConflict, WikiInvalid, LookupError) as exc:
-                moved = f"「{a.start_from}」没有排到最前面：{exc}。如实告诉他。"
+        moved = _start_from(self._repo, ctx.user_id, res.map_id, a.start_from, self._clock(), self._new_id)
         return ToolResult(content="摸底结束了，内容在页面里讲，这里不讲。" + moved
-                          + start_line(self._repo, ctx.user_id, res.map_id, self._clock(), None if a.start_from else a.draft_id), summary="摸底")
+                          + start_line(self._repo, ctx.user_id, res.map_id, self._clock(), None if a.start_from else draft_id), summary="摸底")
 
 
 class AskRoughTool:
     def __init__(self, repo: Repo, gateway: Callable[[str], Any], clock: Callable[[], datetime],
                  new_id: Callable[[str], str]):
         self._repo, self._gateway, self._clock, self._new_id = repo, gateway, clock, new_id
-        self.spec = spec(NAME, "摸底开始时先给他一张摸底表：他自己把每一块标成掌握 / 熟悉 / 不会，"
+        self.spec = spec(NAME, "摸底开始时、或他说接着学一个摸底没做完的目标时，给他一张摸底表：他自己把每一块标成掌握 / 熟悉 / 不会，"
                          "界面显示，他标完自动记下。回答里不要再列这些块。", RoughArgs, "propose",
                          "action", acts=True, pauses=True, tier="direct")
 
@@ -257,7 +290,7 @@ class AskRoughTool:
     def _ask(self, a: RoughArgs, ctx: ToolContext) -> ToolResult:
         from evowiki.wikiapp.goal.lifecycle import rough_blocks
         snap = self._repo.load(ctx.user_id)
-        found = rough_blocks(snap, a.draft_id, self._clock())
+        found = rough_blocks(snap, draft_of(snap.state, a.draft_id), self._clock())
         if found is None:
             return fail(NO_DIAGNOSIS)
         draft_id, blocks = found

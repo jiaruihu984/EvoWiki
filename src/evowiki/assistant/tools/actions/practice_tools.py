@@ -8,6 +8,7 @@ from pydantic import Field, model_validator
 
 from evowiki.actions.ledger import ActionRefused
 from evowiki.agent.tools import ToolContext
+from evowiki.assistant.tools import names
 from evowiki.bot.executors_assistant import GOAL_NOT_STARTED, path_fingerprint
 from evowiki.goals.blocks import BlockOp, apply_block_ops
 from evowiki.plain_text import norm_name
@@ -32,24 +33,17 @@ from .page_tools import _goal_label, _page, _path_of, _row_item, _row_page, _row
 
 
 class AddPracticeArgs(_A):
-    page: str | None = Field(default=None, description="页面 id 或标题，省略=当前页")
+    page: str | None = Field(default=None, description="加到哪一页（标题），省略=他现在打开的页")
     kind: Literal["question", "card", "interactive"] = Field(
-        description="question=选择题练习（quiz），card=记忆闪卡，interactive=动手交互（可视化演示、步骤/计算练习或分类辨析）")
-    covers: str = Field(default="", max_length=400, description="练习要覆盖页面里的什么，可省略")
+        default="question", description="省略=question。question=选择题练习（quiz），card=记忆闪卡，interactive=动手交互（可视化演示、步骤/计算练习或分类辨析）")
+    covers: str = Field(default="", max_length=400, description="想考页面里的什么，一句话，可省略；不写题干和选项")
 
 
 def _add_practice(a: AddPracticeArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
     """The practice is composed and render-checked now (the writer's practice run), so the draft
     shows in the page, playable, before the learner confirms; a run without a usable interactive
     writes no row."""
-    # the model has only the current page's title in front of it: live runs passed titles and
-    # invented ids, and once put the draft on another page it had read about
-    ref = a.page or ctx.page_id
-    if ref is None:
-        raise Refused("没有当前页，要说明加到哪一页")
-    titled = [pid for pid, r in snap.state.pages.items()
-              if r.title == ref and pid not in snap.state.trashed_pages]
-    rec = _page(snap, titled[0] if len(titled) == 1 else ref, written=True)
+    rec = _page(snap, a.page, current=ctx.page_id, written=True)
     if d.practice is None:
         raise Refused("现在不能加练习")
     try:
@@ -64,47 +58,43 @@ def _add_practice(a: AddPracticeArgs, snap: Snapshot, ctx: ToolContext, d: Actio
 
 
 class ReorderArgs(_A):
-    order: list[str] = Field(min_length=1, description="要放到最前面的页，按新顺序；其余页保持原顺序。行 key / 页面 id / 唯一标题")
-    why: str = Field(min_length=1, max_length=300, description="哪里不合理（哪一页用到了排在后面的东西）")
-    path_id: str | None = None
+    pages: list[str] = Field(min_length=1, description="要挪的页的标题，按挪完以后的先后写；没写的页保持原来的顺序")
+    to: Literal["first", "last"] = Field(default="first", description=(
+        "first=挪到最前面（先学），last=挪到最后面（往后放）；给了 after 就不看它"))
+    after: str | None = Field(default=None, description="挪到哪一页的后面（标题）")
+    why: str = Field(default="", max_length=300, description="一句话说为什么这样排，显示在卡片上")
+    path_id: str | None = Field(default=None, description="这些页在好几条学习路径上时才写：哪一条（名字）")
 
 
 def _reorder(a: ReorderArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
-    pid, rec = _path_of(snap.state, a.path_id, a.order[0])
-    first = _rows(rec, a.order)
-    # the card lists the WHOLE new order (the draft is edited as a list); the executor reads it as
-    # "these rows first, in this order", the rest following in their order
-    rows = [*first, *(r for r in shown(rec) if r.key not in {f.key for f in first})]
-    return Plan(kind="path_edit", title=_clip_title(f"调整「{rec.path.goal}」的学习顺序"),
-                why=a.why,
-                content={"path_id": pid, "op": "reorder", "path_seen": path_fingerprint(rec),
-                         "pages": [_row_page(rec, r) for r in rows]},
-                items=tuple(_row_item(rec, r) for r in rows))
-
-
-class PostponeArgs(_A):
-    pages: list[str] = Field(min_length=1, description="要往后放的页（行 key / 页面 id / 唯一标题）")
-    after: str | None = Field(default=None, description="放在这一行之后，省略=放到最后")
-    why: str = Field(default="", max_length=300)
-    path_id: str | None = None
-
-
-def _postpone(a: PostponeArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
     pid, rec = _path_of(snap.state, a.path_id, a.pages[0])
-    rows = _rows(rec, a.pages)
+    moved = _rows(rec, a.pages)
+    if a.after is None and a.to == "first":
+        # the card lists the WHOLE new order (the draft is edited as a list); the executor reads it as
+        # "these rows first, in this order", the rest following in their order
+        rows = [*moved, *(r for r in shown(rec) if r.key not in {f.key for f in moved})]
+        return Plan(kind="path_edit", title=_clip_title(f"调整「{rec.path.goal}」的学习顺序"),
+                    why=a.why,
+                    content={"path_id": pid, "op": "reorder", "path_seen": path_fingerprint(rec),
+                             "pages": [_row_page(rec, r) for r in rows]},
+                    items=tuple(_row_item(rec, r) for r in rows))
     content: dict[str, Any] = {"path_id": pid, "op": "postpone",
                                "path_seen": path_fingerprint(rec),
-                               "pages": [_row_page(rec, r) for r in rows]}
+                               "pages": [_row_page(rec, r) for r in moved]}
+    where = "后移"
     if a.after is not None:
-        content["after"] = _rows(rec, [a.after])[0].key
+        row = _rows(rec, [a.after])[0]
+        if row.key in {r.key for r in moved}:
+            raise Refused(f"「{row.title}」不能挪到它自己后面")
+        content["after"], where = row.key, f"移到「{row.title}」之后"
     return Plan(kind="path_edit", title=_clip_title(
-        f"将 {'、'.join(r.title for r in rows)} 后移"), why=a.why, content=content,
-        items=tuple(_row_item(rec, r) for r in rows))
+        f"将 {'、'.join(r.title for r in moved)} {where}"), why=a.why, content=content,
+        items=tuple(_row_item(rec, r) for r in moved))
 
 
 class DeadlineArgs(_A):
-    goal_id: str = Field(description="目标：路径 id 或大目标 id（read_goals 里有）")
-    deadline: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="YYYY-MM-DD")
+    goal_id: str | None = Field(default=None, description="哪个目标：写名字，照他说的或 read_goals 里的；省略=他只有一个目标时就是它")
+    deadline: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="日期，写成 YYYY-MM-DD；他只说「下周五」这样的话，就按今天的日期算出来")
 
 
 def _goal_has_path(state: WikiState, goal_id: str) -> None:
@@ -114,8 +104,9 @@ def _goal_has_path(state: WikiState, goal_id: str) -> None:
 
 
 def _deadline(a: DeadlineArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
-    label = _goal_label(snap.state, a.goal_id)
-    _goal_has_path(snap.state, a.goal_id)
+    gid = names.goal_id(snap.state, a.goal_id)
+    label = _goal_label(snap.state, gid)
+    _goal_has_path(snap.state, gid)
     try:
         day = date.fromisoformat(a.deadline)
     except ValueError:
@@ -123,7 +114,7 @@ def _deadline(a: DeadlineArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) 
     if day < d.clock().astimezone(ZoneInfo(d.timezone(ctx.user_id))).date():
         raise Refused("这个日期已经过了")
     return Plan(kind="goal_deadline", title=_clip_title(f"为「{label}」设置截止日期 {a.deadline}"),
-                content={"goal_id": a.goal_id, "deadline": a.deadline})
+                content={"goal_id": gid, "deadline": a.deadline})
 
 
 # ---- chat edits of a blocks draft ----
@@ -280,16 +271,17 @@ def _edit_goal_blocks(a: EditGoalBlocksArgs, snap: Snapshot, ctx: ToolContext,
 
 
 class PauseGoalArgs(_A):
-    goal_id: str = Field(description="目标：路径 id 或大目标 id（read_goals 里有）")
-    paused: bool = Field(default=True, description="true=暂停，false=继续")
+    goal_id: str | None = Field(default=None, description="哪个目标：写名字，照他说的或 read_goals 里的；省略=他只有一个目标时就是它")
+    paused: bool = Field(default=True, description="true=暂停（省略就是它），false=恢复")
 
 
 def _pause_goal(a: PauseGoalArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
-    label = _goal_label(snap.state, a.goal_id)
-    _goal_has_path(snap.state, a.goal_id)
+    gid = names.goal_id(snap.state, a.goal_id)
+    label = _goal_label(snap.state, gid)
+    _goal_has_path(snap.state, gid)
     return Plan(kind="goal_pause",
                 title=_clip_title(f"{'暂停' if a.paused else '继续'}目标「{label}」"),
-                content={"goal_id": a.goal_id, "paused": a.paused})
+                content={"goal_id": gid, "paused": a.paused})
 
 
 # what set_goal_limits did, in the words the answer should use: it stores text, nothing in the schedule reads it
@@ -298,7 +290,7 @@ LIMITS_ONLY_WORDS = ("只存了这段文字，以后拆块时参考。它不是�
 
 
 class GoalLimitsArgs(_A):
-    goal_id: str = Field(description="大目标 id（read_goals 里有）")
+    goal_id: str | None = Field(default=None, description="哪个目标：写名字，照他说的或 read_goals 里的；省略=他只有一个目标时就是它")
     limits: list[str] = Field(max_length=8, description=(
         "改完以后这个目标的全部条件（时间、形式、只用什么），每条一个短句；他说不再有条件就给 []"))
 
@@ -306,20 +298,19 @@ class GoalLimitsArgs(_A):
 def _goal_limits(a: GoalLimitsArgs, snap: Snapshot, ctx: ToolContext, d: ActionDeps) -> Plan:
     """His conditions for a goal already made (the goal record's `limits`, S1): the whole new
     list; the next block he enters is split with them."""
-    m = snap.state.maps.get(a.goal_id)
-    if m is None:
-        raise Refused(f"没有这个大目标：{a.goal_id}（用 read_goals 查）")
+    gid = names.goal_id(snap.state, a.goal_id, big=True)
+    m = snap.state.maps[gid]
     limits = list(dict.fromkeys(x.strip() for x in a.limits if x.strip()))
     if tuple(limits) == m.limits:
         raise Refused("这个目标的条件已经是这样了")
     told = "；".join(limits) or "没有条件"
     return Plan(kind="goal_limits", title=_clip_title(f"为「{m.title or m.goal}」记录条件（仅在分块时参考）：{told}"),
-                content={"goal_id": a.goal_id, "limits": limits},
+                content={"goal_id": gid, "limits": limits},
                 note=LIMITS_ONLY_WORDS)
 
 
 class EditPathBlocksArgs(_A):
-    goal_id: str = Field(max_length=200, description="大目标 id（read_goals 里有）")
+    goal_id: str | None = Field(default=None, max_length=200, description="哪个目标：写名字，照他说的或 read_goals 里的；省略=他只有一个目标时就是它")
     ops: list[PathBlockOp] = Field(min_length=1, max_length=20, description="按顺序执行的改动")
 
 
@@ -327,15 +318,16 @@ def _edit_path_blocks(a: EditPathBlocksArgs, snap: Snapshot, ctx: ToolContext, d
     """His edits of a confirmed goal's 学习路径 from the chat (`wikiapp.map_edits.edit_blocks`, the card's code):
     what can be done is done at once as one ledger row, undone as one; what cannot is said next to it."""
     made = count()
+    gid = names.goal_id(snap.state, a.goal_id, big=True)
     try:
-        got = fold_blocks(snap.state, a.goal_id, a.ops, lambda prefix: f"{prefix}-{next(made)}")
+        got = fold_blocks(snap.state, gid, a.ops, lambda prefix: f"{prefix}-{next(made)}")
     except LookupError as e:
         raise Refused(str(e)) from e
     if not got.done:
         raise Refused("；".join(got.refused))
     order = "、".join(n.name for n in got.after.children(None) if n.kind == "region")
     tail = f"没改成的：{'；'.join(got.refused)}。如实告诉他。" if got.refused else ""
-    m = snap.state.maps[a.goal_id]
+    m = snap.state.maps[gid]
     return Plan(kind="path_blocks", title=_clip_title(f"修改「{m.title or m.goal}」的学习路径：{'；'.join(got.done)}"),
-                content={"goal_id": a.goal_id, "ops": [op.model_dump(mode="json") for op in a.ops]},
+                content={"goal_id": gid, "ops": [op.model_dump(mode="json") for op in a.ops]},
                 note=f"学习路径现在是：{order}。{tail}")

@@ -25,6 +25,7 @@ from pydantic import Field
 from evowiki.actions.ledger import ActionRow
 from evowiki.agent.tool_helpers import fail, run_guarded, spec
 from evowiki.agent.tools import ToolContext, ToolResult
+from evowiki.assistant.tools import names
 from evowiki.assistant.tools.actions.common import _A, ActionDeps, _step_key, card_of
 from evowiki.wikiapp.repo import WikiInvalid
 from evowiki.wikiapp.source_revise import NOT_STARTED, RevisePending
@@ -33,18 +34,16 @@ NO_PAGE = "要说明改哪一页（page_id），或者在那一页上打开助�
 NO_REVISE = "现在不能按资料改页面"
 
 DESCRIPTION = (
-    "按资料改一页：EvoWiki 按用户的资料把这一页整页重写成一份草稿，草稿在页面里用修订标记显示，"
-    "用户点「确认替换」才换成新的，点「取消」就不改。省略 page_id = 用户当前打开的页。"
-    "用户在某一页上贴了 / 附了资料，或者说「按这个改」「按讲义改」「老师讲的不一样」时用："
-    "有新的网址或文字就先 add_source，再把它给的资料 id 放进 source_ids；用户没说是哪份资料就"
-    "不给 source_ids（EvoWiki 自己找讲到这一页的资料）。不要让用户从资料列表里挑。"
-    "用户自己的笔记不能改。没有资料时不用这个：重讲或改某一节用 propose_page_edit，整页按现有讲解规则重写载入 settings。")
+    "按他的资料把一整页重写成草稿：他在页面里看修订标记，点「确认替换」才换成新的。"
+    "他在某一页上给了资料，或说「按这个改」「按讲义改」「老师讲的不一样」时用；新的网址或文字先 add_source。"
+    "不用它：没有资料时，重讲或改某一节用 propose_page_edit，整页按讲解偏好重写用 restyle_pages（载入 settings）；"
+    "他自己写的笔记不能改。")
 
 
 class RevisePageArgs(_A):
-    page_id: str | None = Field(default=None, description="要改的页；省略 = 当前页")
+    page_id: str | None = Field(default=None, description="改哪一页（标题）；省略=他现在打开的页")
     source_ids: list[str] = Field(default_factory=list, max_length=10,
-                                  description="资料 id（add_source / list_sources 给的）；省略 = 自动找")
+                                  description="按哪几份资料改（标题或 id）；他没说是哪份就省略，程序自己找讲到这一页的资料，不要让他挑")
 
 
 def _say(row: ActionRow, *, pending: bool = False) -> str:
@@ -68,12 +67,14 @@ class RevisePageTool:
         found = d.ledger.get_by_key(key)
         if found is not None and found.user_id == ctx.user_id:
             return self._result(found)       # a replay: that row as it is now, never a second run
-        page_id = a.page_id or ctx.page_id
-        if not page_id:
+        if not a.page_id and not ctx.page_id:
             return fail(NO_PAGE)
+        page_id = names.page_id(d.repo.load(ctx.user_id).state, a.page_id, ctx.page_id)
         if d.revise is None:
             return fail(NO_REVISE)
         ids: Sequence[str] = tuple(dict.fromkeys(s.strip() for s in a.source_ids if s.strip()))
+        if d.sources is not None:
+            ids = tuple(dict.fromkeys(names.source_id(d.sources, ctx.user_id, s) for s in ids))
         try:
             row, _run_id = d.revise(ctx.user_id, page_id, ids, key)
         except RevisePending as e:

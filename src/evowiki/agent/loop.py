@@ -126,11 +126,14 @@ def run_tool(tool: Tool, args: dict[str, Any], ctx: ToolContext, error_max: int)
 
 def _framed(tool: Tool | None, result: ToolResult) -> str:
     """A tool result as the model reads it, in an agent with `fence_reads`: what a read-tier
-    tool brings back (pages, materials, web text) is fenced as material; an action's own report
+    tool brings back (pages, materials, web text) is fenced as material, and so is what a tool that
+    writes the in-memory draft says (it quotes the draft and drawn or found material); an action's own report
     (add_source's too, though it fetches: tier direct) and an error are the system's and stay
     plain."""
-    if (tool is None or result.error is not None or tool.spec.tier != "read"
-            or tool.spec.pauses):         # a pausing tool's result carries the learner's reply
+    # a pausing tool's result carries the learner's reply
+    if tool is None or result.error is not None or tool.spec.pauses:
+        return result.content
+    if tool.spec.tier != "read" and not tool.spec.tier == tool.spec.category == "draft":
         return result.content
     return fence(result.content)
 
@@ -216,8 +219,8 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
     calls: list[LLMCall] = []
     executed = nudges = turns = truncated = 0
     submit_refusal_turns = 0         # consecutive turns ignoring force_submit's reserved final slot
-    last_error: tuple[str, str] | None = None     # (tool, error) of the last counted attempt
-    repeats = 0
+    # by rule of `stop_on_repeated_error`: (tool, error) of the last counted attempt, how many in a row
+    repeats: dict[str, tuple[tuple[str, str] | None, int]] = {}
     traced = spec.run_id != ""
     seq = 0                          # the run's step number: model and tool steps in one order
 
@@ -485,16 +488,18 @@ def run_loop(spec: AgentSpec, converse: Converse, ctx: ToolContext,
                     if spec.fence_reads and eff_tc.name not in spec.unfenced else result.content)
             msgs.append(ChatMessage(role="tool", tool_call_id=tc.id, text=text, parts=result.images,
                                     is_error=result.error is not None))
-            limit = spec.stop_on_repeated_error
-            if limit and limit[0] in ("*", eff_tc.name):
-                error = (eff_tc.name, result.content) if result.error is not None else None
-                repeats = repeats + 1 if error == last_error else 1
-                last_error = error
-                if last_error is not None and repeats >= limit[1]:
-                    msgs.extend(ChatMessage(role="tool", tool_call_id=rest.id, is_error=True,
-                                            text="Skipped after repeated tool errors.")
-                                for rest in turn.tool_calls[index + 1:])
-                    return result_of("repeated_error", last_error[1])
+            error = (eff_tc.name, result.content) if result.error is not None else None
+            stuck = False
+            for rule, most in spec.stop_on_repeated_error:
+                if rule in ("*", eff_tc.name):
+                    last, n = repeats.get(rule, (None, 0))
+                    repeats[rule] = (error, n + 1 if error == last else 1)
+                    stuck = stuck or (error is not None and repeats[rule][1] >= most)
+            if stuck:
+                msgs.extend(ChatMessage(role="tool", tool_call_id=rest.id, is_error=True,
+                                        text="Skipped after repeated tool errors.")
+                            for rest in turn.tool_calls[index + 1:])
+                return result_of("repeated_error", result.content)
         if paused:                    # the run ends on its question; his next message resumes it
             return result_of("paused", turn.text)
         if spec.finished():

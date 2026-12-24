@@ -156,7 +156,7 @@ log = logging.getLogger("evowiki.deep.agent")
 MAX_REWRITES = 2               # write rounds: 0, then at most two more (no finish /
                                # the one self-check round)
 MAX_TOOL_CALLS = 80            # per write round
-MAX_IDENTICAL_FINISH_ERRORS = 3
+MAX_IDENTICAL_ERRORS = 3
 MAX_NUDGES = 2                 # replies without a tool call before the round is given up
 READ_TOOLS = frozenset({"read_spec", "read_page", "read_k", "list_sources", "read_source",
                         "search_source"})
@@ -1022,10 +1022,9 @@ def _run_round(inp: RefineInput, gw: Gateway, account: Account | None, tools: Se
     spec = AgentSpec(name=agent, tools=tools, fence_reads=True,
                      limits=apply.limits(pack, "deep", WRITER_LIMITS), request=request,
                      finished=finished,
-                     # a practice round has one thing to place: any tool failing the same way that
-                     # often is a dead end (the round ends without a draft, retryable)
-                     stop_on_repeated_error=("finish" if agent == "deep.write" else "*",
-                                             MAX_IDENTICAL_FINISH_ERRORS),
+                     # any tool failing the same way that often in a row is a dead end (the round ends
+                     # without a draft, retryable); `finish` counts across the edits between two tries
+                     stop_on_repeated_error=(("finish", MAX_IDENTICAL_ERRORS), ("*", MAX_IDENTICAL_ERRORS)),
                      cancelled=lambda: cancel is not None and cancel.is_set(),
                      sent=lambda r: gw.as_sent(r, account, pack.guidance()), trace=trace, run_id=run_id)
 

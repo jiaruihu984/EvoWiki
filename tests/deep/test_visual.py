@@ -461,3 +461,12 @@ def test_a_look_that_keeps_the_picture_costs_no_repair():
     m = Model(reply(), "<keep/>")
     got = step(m, Eyes()).draw(BRIEF)
     assert got.block.block.body["html"] == HTML and len(m.requests) == 2
+
+
+def test_an_id_with_other_characters_is_kept_the_way_the_page_can_hold_it():
+    """`graph_s2` was taken when the picture was asked for and failed the whole page at finish."""
+    from evowiki.deep.tools import DrawVisualArgs, tidy_placeholders
+    assert DrawVisualArgs(block_id="Graph_s2", section_id="s2").block_id == "graph-s2"
+    assert DrawVisualArgs(block_id="net", section_id="s2").block_id == "net"
+    assert tidy_placeholders("a\n{{block:Graph_s2}}\n{{image:ok-1}}\n{{block:图}}") == (
+        "a\n{{block:graph-s2}}\n{{image:ok-1}}\n{{block:图}}")

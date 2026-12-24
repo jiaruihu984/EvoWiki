@@ -49,7 +49,7 @@ class HookOutput:
 class _ReportArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    ok: StrictBool
+    ok: StrictBool | None = None        # left out: no notes = nothing found
     notes: list[str] = Field(default_factory=list)
 
 
@@ -94,7 +94,7 @@ class _Report:
         notes = tuple(n.strip() for n in a.notes)
         if any(not n or len(n) > REPORT_NOTE_MAX for n in notes):
             raise ValueError(f"notes 每条要有内容，不超过 {REPORT_NOTE_MAX} 字")
-        self.got.append((a.ok, notes))
+        self.got.append((not notes if a.ok is None else a.ok, notes))
         return ToolResult(content=REPORT_RECEIVED)
 
 

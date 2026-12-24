@@ -276,6 +276,8 @@ def test_an_id_on_a_card_is_refused_before_the_tool_runs_and_the_tries_have_a_ca
     # run 110500597858 edit-request-draft trial 3: the draft's text carried its own marks
     r = checked.run({"text": "小标题（段 id：s2）"}, None)
     assert "s2" in r.error and tool.ran == 0
+    # A model kept rewriting `text` while the tool names stood in `why`: say which argument
+    assert checked.run({"why": "见 s2", "text": "正文", "section_id": "s9"}, None).error.startswith("why 里有")
     assert checked.run({"text": "小标题", "section_id": "s2"}, None).error is None and tool.ran == 1
     for _ in range(2):
         assert checked.run({"text": "s2"}, None).error
@@ -323,3 +325,13 @@ def test_a_read_tool_counts_and_a_second_unbacked_reply_goes_out_marked(tmp_path
     list(run_turn(deps, INFO, MessageIn(text="有吗")))
     assert len(prov.chat_calls) == 2 and _answer(deps) == "这一点我没查。"
     assert _entry(deps)["reasked"] == [{"why": "unbacked", "said": "我查了，没有。"}]
+
+
+def test_the_same_error_again_and_again_shuts_the_tool_for_the_turn():
+    """A model sent make_cards the same way 18 times in one turn."""
+    tool = _Card(ToolResult(content="错误：写了两张", error="写了两张"))
+    tool.spec = tool.spec.model_copy(update={"name": "make_cards"})
+    checked = CheckedTool(tool, lambda words, args: [])
+    for _ in range(DRAFT_TRIES):
+        assert checked.run({}, None).error == "写了两张"
+    assert "不要再调" in checked.run({}, None).error and tool.ran == DRAFT_TRIES

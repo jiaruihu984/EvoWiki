@@ -738,6 +738,11 @@ def _extract_pinned_items(doc: ParsedMemoryDoc) -> list[str]:
     return pinned_items
 
 
+def pinned_lines(content: str) -> list[str]:
+    """What he asked to be remembered in this file, a line each, without list marks and provenance."""
+    return [re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", i) for i in _extract_pinned_items(parse_memory_doc(content))]
+
+
 def _norm_item_key(item: str) -> str:
     clean = strip_entry_provenance(item).strip()
     clean = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", clean)

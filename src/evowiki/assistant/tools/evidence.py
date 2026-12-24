@@ -16,6 +16,7 @@ What code enforces (a core contract: no Skill text, tool description or harness 
 The result carries what changed (`ToolResult.observed`): the loop logs one `observed` entry per
 turn and streams the `observed` event (the plugin's cell-change line)."""
 
+import re
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, Literal
@@ -27,6 +28,7 @@ from evowiki.agent.tools import ToolContext, ToolResult
 from evowiki.assistant.tools.grounding import current_words
 from evowiki.belief.aspects import AspectK, AspectKView, Observe
 from evowiki.goals.contracts import Observation, split_cell
+from evowiki.goals.guardrails import ASPECT_ZH
 from evowiki.goals.observe import ASK_DEFAULT_STRENGTH
 from evowiki.goals.page_update import FEEDBACK_STRENGTH
 from evowiki.goals.selfreport import CLAIM_ZH, SelfClaim, self_observation
@@ -43,8 +45,8 @@ REF_PREFIX = "assistant:"
 FEEDBACK_BY_POLARITY = {"+": FEEDBACK_STRENGTH["know"][1], "-": FEEDBACK_STRENGTH["deeper"][1],
                         "~": FEEDBACK_STRENGTH["deeper"][1]}
 KIND_ZH = {"ask": "问", "feedback": "说", "self": "说"}
-DESCRIPTION = ("把他这条消息里一件客观的学习事件记进 K：在某个格子上提了问题、说某段看不懂、"
-               "说自己会或没学过这一页的某个方面。只记他说了什么，不记你对他的判断；看不出是哪个格子就不记。"
+DESCRIPTION = ("把他这条消息里一件客观的学习事件记进他的掌握情况：在某个格子（知识点.方面）上提了问题、说某段看不懂、"
+               "说自己会或没学过这一页的某个方面。他一说看不懂或没学过就先调它，再照常回答；回答里不提。只记他说了什么，不记你对他的判断；看不出是哪个格子就不记。"
                "没开着页面、或他说的是图谱或目标里的一个点早会了：不用这个，直接用 mark_known。")
 
 
@@ -52,7 +54,7 @@ class EvidenceEvent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     cell: str = Field(min_length=3, max_length=120,
-                      description="K 的格子 id（知识点.方面），只能是本页知识点的格子")
+                      description="格子（知识点.方面），只能是本页知识点的格子")
     kind: Literal["ask", "feedback", "self"] = Field(
         description="ask：他问的问题说明这一方面还没懂或分不清；feedback：他对页面这一段的反应"
                     "（看不懂、懂了）；self：他说自己会不会")
@@ -100,6 +102,30 @@ def scope_cells(snap: Any, ctx: ToolContext) -> tuple[str, ...]:
     defined = set(k.concept_ids())
     return tuple(f"{c}.{a.value}" for c in dict.fromkeys(concepts) if c in defined
                  for a in k.aspects(c))
+
+
+def _point(snap: Any, concept: str) -> str:
+    return snap.state.names[concept].name if concept in snap.state.names else concept
+
+
+def named_cell(ref: str, snap: Any, scope: Sequence[str]) -> str:
+    """The cell of this page that `ref` names by its id or in the words the page shows (「度.公式 / 记号」); `ref`
+    itself when no cell or more than one fits."""
+    if ref in scope:
+        return ref
+    point, _, part = re.sub(r"\s+", "", ref).replace("·", ".").rpartition(".")
+    hits = []
+    for cell in scope:
+        concept, aspect = split_cell(cell)
+        words = re.sub(r"\s+", "", ASPECT_ZH[aspect])
+        if (point in (concept, re.sub(r"\s+", "", _point(snap, concept)))
+                and part in (aspect.value, words, *words.split("/"))):
+            hits.append(cell)
+    return hits[0] if len(hits) == 1 else ref
+
+
+def _cells_here(snap: Any, scope: Sequence[str]) -> str:
+    return "、".join(f"{c}（{_point(snap, split_cell(c)[0])}·{ASPECT_ZH[split_cell(c)[1]]}）" for c in scope)
 
 
 def _bands(k: AspectK, as_of: datetime) -> dict[str, str]:
@@ -165,9 +191,12 @@ class RecordEvidenceTool:
             snap = self._repo.load(ctx.user_id)
             earlier = [e.observation for e in self._repo.aspect_events(ctx.user_id)
                        if isinstance(e, Observe) and e.observation.evidence_ref.startswith(prefix)]
-            why = self._refused(events, ctx, set(scope_cells(snap, ctx)), earlier)
+            scope = scope_cells(snap, ctx)
+            events = [e.model_copy(update={"cell": named_cell(e.cell, snap, scope)}) for e in events]
+            why = self._refused(events, ctx, set(scope), earlier)
             if why is not None:
-                return fail(why)
+                here = f"。这一页的格子：{_cells_here(snap, scope)}" if scope and any(e.cell not in scope for e in events) else ""
+                return fail(why + here)
             obs = [_observation(e, f"{prefix}{len(earlier) + i}") for i, e in enumerate(events)]
             labels = {o.evidence_ref: _label(e) for o, e in zip(obs, events, strict=True)}
             now = self._clock()

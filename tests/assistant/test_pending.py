@@ -157,3 +157,14 @@ def test_two_ops_always_pause_on_a_pick_and_anything_but_an_option_runs_nothing(
     assert paused.pause is not None and paused.pause.kind == "confirm_pick"
     res = c.resume({}, CTX, paused.pause, Reply(text="先别动，讲讲第二个"))
     assert res.error is None and "什么都没做" in res.content and "先别动" in res.content
+
+
+def test_the_only_op_needs_no_id_and_a_wrong_one_is_still_refused():
+    inner, undo = _undo_tool()
+    op = _call_op({"action_id": "last"})
+    c = ConfirmTool(lambda: (op,), {"undo": undo}.get, None, message_id=lambda: "m2")
+    assert c.run({"asked": "好"}, ctx("不好")).error is not None and inner.calls == []
+    assert c.run({"asked": "好"}, CTX).error is None and inner.calls == [{"action_id": "last"}]
+    two = ConfirmTool(lambda: (op, _call_op({"action_id": "act_2"}, pid="po_m0_2")), {"undo": undo}.get, None,
+                      message_id=lambda: "m2").run({"asked": "好"}, CTX)
+    assert two.pause is not None and len(inner.calls) == 1          # several: he picks

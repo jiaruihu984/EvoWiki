@@ -150,7 +150,8 @@ def test_closed():
     assert record_typed(repo, None, None, None, rough.CTX, "d", "新问题") is None
     tool = AskCheckTool(repo, None, None, None)
     args = {"pick_id": "d:1", "quiz": {"stem": "哪个选项？", "options": ["甲", "乙", "丙"], "answer": 0}}
-    assert "新问题" in tool.resume(args, rough.CTX, None, Reply(text="新问题")).content
+    asked = NS(payload={"question": "哪个选项？", "options": ["甲", "乙", "丙"], "pick_id": "d:1"})
+    assert "新问题" in tool.resume(args, rough.CTX, asked, Reply(text="新问题")).content
 
 
 def test_grid(tmp_path):
@@ -277,8 +278,10 @@ def test_routing_and_results():
     from evowiki.assistant.tools.read_more import build_read_tools
     from tests.assistant.memory_ledger import MemoryLedger
     tools = {t.spec.name: t.spec.description for t in build_action_tools(Mock()) + build_read_tools(Mock())}
-    for text in (CORE_RULES, tools["make_cards"], tools["add_practice"], tools["open_review"]):
-        assert all(x in text for x in ("交互练习卡", "make_cards", "open_review", "今天"))
+    # the whole route is a standing rule; each tool says only when it is the one to use
+    assert all(x in CORE_RULES for x in ("交互练习卡", "make_cards", "open_review", "今天"))
+    assert all(x in tools["open_review"] for x in ("交互练习卡", "make_cards", "今天"))
+    assert "open_review" in tools["make_cards"] and "open_review" in tools["add_practice"]
     ledger = MemoryLedger()
     for kind in ("page_practice", "page_revise"):
         ledger.record("u1", kind=kind, key=kind, source="assistant", summary="生成", scope="page_body",

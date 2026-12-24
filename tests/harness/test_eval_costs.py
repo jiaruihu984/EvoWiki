@@ -162,7 +162,7 @@ def test_eval_child_checkpoint_survives_an_exception_after_paid_grading(tmp_path
     monkeypatch.setattr(run, "rig_up", lambda *_: {"db": "audit-test"})
 
     class FakeJudge:
-        def __init__(self, _env, *, on_usage):
+        def __init__(self, _env, *, on_usage, **_kw):
             self.on_usage = on_usage
             self.dollars = 0
 

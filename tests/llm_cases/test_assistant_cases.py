@@ -198,7 +198,7 @@ def test_real_read_page_reaches_the_current_page_but_never_another_users(tmp_pat
     assert ev[-1].type == "done"
     tool_msgs = [m for m in prov.chat_calls[1].messages if m.role == "tool"]
     assert "page_id=p1" in tool_msgs[0].text and not tool_msgs[0].is_error
-    assert tool_msgs[1].is_error and "找不到页面 p9" in tool_msgs[1].text
+    assert tool_msgs[1].is_error and "没有这个页面：p9" in tool_msgs[1].text
     assert "别人的页" not in tool_msgs[1].text
 
 

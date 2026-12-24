@@ -54,3 +54,23 @@ def test_offline_note_changes_are_bounded_and_scoped_to_the_user(wiki, services)
     batch = changes(end_graph)
     assert batch["seq"] == end and batch["truncated"] is True
     assert len(set(batch["pages"])) == 500 and set(batch["pages"]) < set(ids)
+    # Too much for one answer over several events: batches that end between two events, so the vault
+    # learns of every page (also of one it has no note of), and a source's pages stay in their batch.
+    from uuid import uuid4
+    tag = uuid4().hex[:6]
+    want = [f"{tag}-{i}" for i in range(1100)]
+    last = append("u1", *(("pages_trashed", {"page_ids": want[i:i + 100], "trashed": False})
+                          for i in range(0, 1100, 100)))
+    got, at, polls = set(), end, 0
+    while at != last:
+        batch = changes(at)
+        assert batch["truncated"] is False and at < batch["seq"] <= last and len(batch["pages"]) <= 500
+        got |= set(batch["pages"])
+        at, polls = batch["seq"], polls + 1
+    assert got == set(want) and polls == 3
+    # one event over the limit is a full pass, and what came after it is still told
+    big = append("u1", ("pages_trashed", {"page_ids": [f"b{i}" for i in range(501)], "trashed": False}))
+    after_big = append("u1", ("pages_trashed", {"page_ids": ["late"], "trashed": False}))
+    batch = changes(last)
+    assert batch["truncated"] is True and batch["seq"] == big
+    assert changes(big) == {"seq": after_big, "pages": ["late"], "truncated": False}

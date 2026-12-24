@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from evowiki.agent.loop import run_loop
 from evowiki.agent.spec import AgentSpec, LoopLimits
-from evowiki.agent.tool_helpers import clip, fail, run_guarded, spec
+from evowiki.agent.tool_helpers import clip, fail, part_text, parts_of, run_guarded, spec
 from evowiki.agent.tools import Tool, ToolContext, ToolResult
 from evowiki.contracts.memory import MemoryFile, PinnedRegionProtectedError
 from evowiki.conversation.forgotten import MASKED, scrub
@@ -201,6 +201,7 @@ class _SearchSessionsArgs(BaseModel):
 class _ReadFileArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     slug: str = Field(default="MEMORY", max_length=80)
+    part: int = Field(default=1, ge=1, description="文件长时分几部分读，从 1 数")
 
 
 class _WriteFileArgs(BaseModel):
@@ -350,6 +351,11 @@ def _session_pages(
 
 def _build_dream_tools(*, staging: _DreamStaging, pages: Sequence[str], read: set[int]) -> list[Tool]:
     """`read`: the pages the model was given."""
+    seen: dict[str, set[int]] = {}               # the parts read of each file, for write_memory_file
+
+    def shown(slug: str) -> str:
+        rec = staging.current(slug)
+        return rec.content if rec is not None else ""
 
     class SearchNewSessionsTool:
         spec = spec(
@@ -384,11 +390,17 @@ def _build_dream_tools(*, staging: _DreamStaging, pages: Sequence[str], read: se
                 if slug == "MEMORY":
                     topics = staging.topic_slugs()
                     tlist = "、".join(topics) if topics else "（暂无主题文件）"
-                    body = rec.content if rec is not None else "（MEMORY.md 尚未创建）"
-                    return ToolResult(content=memory_fenced(f"{body}\n\n已有主题：{tlist}"))
-                if rec is None:
+                    if rec is None:
+                        return ToolResult(content=memory_fenced(clip(f"（MEMORY.md 尚未创建）\n\n已有主题：{tlist}", PAGE_CHARS)))
+                elif rec is None:
                     return fail(f"主题 {slug} 不存在")
-                return ToolResult(content=memory_fenced(rec.content))
+                body = part_text(rec.content, a.part, PAGE_CHARS)
+                if body is None:
+                    return fail(f"没有第 {a.part} 部分，一共 {len(parts_of(rec.content, PAGE_CHARS))} 部分")
+                seen.setdefault(slug, set()).add(a.part)
+                if slug == "MEMORY" and a.part == 1:
+                    body += clip(f"\n\n已有主题：{tlist}", 2000)
+                return ToolResult(content=memory_fenced(body))
 
             return run_guarded(_ReadFileArgs, args, _do)
 
@@ -407,6 +419,10 @@ def _build_dream_tools(*, staging: _DreamStaging, pages: Sequence[str], read: se
                     slug = "MEMORY" if a.slug.strip().upper() == "MEMORY" else normalize_slug(a.slug)
                 except ValueError as exc:
                     return fail(str(exc))
+                # what it writes replaces the whole region: never from a part of the file
+                count = len(parts_of(shown(slug), PAGE_CHARS))
+                if count > 1 and (unread := sorted(set(range(1, count + 1)) - seen.get(slug, set()))):
+                    return fail(f"{slug} 有 {count} 部分，还没读第 {'、'.join(map(str, unread))} 部分；先用 read_memory_file 读完再写")
                 kind: Literal["index", "topic"] = "index" if slug == "MEMORY" else "topic"
                 try:
                     rec = staging.stage_write(slug, kind=kind, title=a.title, auto_dreamed=a.auto_dreamed)

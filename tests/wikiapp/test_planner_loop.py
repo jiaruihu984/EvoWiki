@@ -230,3 +230,25 @@ def test_a_budgeted_run_counts_and_costs_the_loop_calls():
     assert isinstance(gw, CountingGateway)
     plan(wiki(), m)
     assert gw.calls == 1
+
+
+def test_a_long_material_is_read_on_from_where_it_stopped_and_a_wrong_argument_is_told():
+    from evowiki.agent.tools import ToolContext
+    from evowiki.goals.reading import Para
+    from evowiki.wikiapp.goal.planner_agent import MAX_RESULT_CHARS, _SourceRead
+
+    toc = SourceToc(source_id="s1", title="讲义", sections=tuple(
+        TocSection(id=f"i{n}", label=f"§{n}", title="同名", lead="引" * 160, paras=tuple(Para(index=i, text="段" * 200, head="段") for i in range(6)))
+        for n in range(20)))
+    tool, ctx = _SourceRead([toc]), ToolContext(user_id="u1", session_id="s")
+    seen, offset = [], 0
+    while offset is not None:
+        r = tool.run({"source_id": "s1", "section_query": "同名", "offset": offset}, ctx)
+        assert r.error is None and len(r.content) <= MAX_RESULT_CHARS
+        seen += re.findall(r"^- §(\d+) ", r.content, re.MULTILINE)
+        more = re.search(r"offset=(\d+)", r.content)
+        offset = int(more[1]) if more else None
+    assert seen == [str(n) for n in range(20)]           # every section once, in order
+    wrong = tool.run({"source_id": "s1", "section_id": "i1"}, ctx)
+    assert "section_id" in wrong.error and "section_query" in wrong.error
+    assert tool.run({"source_id": "s1", "offset": 20}, ctx).error

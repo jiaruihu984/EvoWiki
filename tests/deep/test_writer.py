@@ -101,6 +101,15 @@ def test_three_identical_finish_failures_end_the_round(env):
     assert [s.section_id for s in result.outcome.draft.sections] == ["s1", "s2", "s3"]
 
 
+def test_a_plan_refused_the_same_way_three_times_ends_the_round(env):
+    """It went on to the cap of 80 calls (live: 62 of them); every round stops at three."""
+    pid = organized(env)
+    ds = DeepScript().write(*(turn(call("plan_page", n, plan="不是计划")) for n in range(1, 30)))
+    with pytest.raises(WriteFailed):
+        writer(ds).write(outline_input(env, pid))
+    assert sum(r.purpose == "deep.write" for r in ds.requests) <= 9
+
+
 def test_read_page_shows_what_the_writer_just_wrote(env):
     pid = organized(env)
     ds = DeepScript().plan().write(

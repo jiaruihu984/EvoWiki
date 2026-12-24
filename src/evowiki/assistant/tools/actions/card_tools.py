@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from evowiki.actions.ledger import ActionRow, NotDecidable, can_undo
 from evowiki.agent import durable
+from evowiki.agent.refs import Named, find, only
 from evowiki.agent.tool_helpers import TITLE_CHARS, clip, fail, run_guarded, spec
 from evowiki.agent.tools import ActionItem, Source, ToolContext, ToolResult
 from evowiki.assistant.tools.grounding import quoted_now
@@ -213,7 +214,8 @@ def _reading_why(content: Mapping[str, Any]) -> str:
 class CancelCardArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action_id: str = Field(min_length=1, max_length=80, description="上下文里那张等他确认的卡片的 id")
+    action_id: str | None = Field(default=None, max_length=200, description=(
+        "取消哪一张：卡片的标题或 id；省略=这次对话里只有一张在等他确认时就是它"))
     quote: str = Field(min_length=1, max_length=200, description="抄他这次对话里说不要、取消的原话")
 
 
@@ -231,8 +233,17 @@ class CancelCardTool:
     def _run(self, a: CancelCardArgs, ctx: ToolContext) -> ToolResult:
         if not quoted_now(a.quote, ctx):
             return fail(NOT_QUOTED_NOW)
+        rows = [r for r in self._d.ledger.list(ctx.user_id, status="proposed") if r.source == SOURCE]
+        ref = a.action_id.removeprefix("po_") if a.action_id else None
+        if ref is None:
+            aid = only([Named(r.action_id, (r.summary,)) for r in rows if session_of(r) == ctx.session_id],
+                       "等他确认的卡片", "action_id")
+        elif self._d.ledger.get(ctx.user_id, ref) is not None:
+            aid = ref
+        else:
+            aid = find(ref, [Named(r.action_id, (r.summary,)) for r in rows], "等他确认的卡片")
         try:
-            row = durable.outside_dbos(lambda: self._d.ledger.reject(ctx.user_id, a.action_id))
+            row = durable.outside_dbos(lambda: self._d.ledger.reject(ctx.user_id, aid))
         except (NotDecidable, LookupError) as e:
             return fail(str(e))
         return ToolResult(content=f"已取消：{row.summary}。这张卡片不会再等他确认。",
@@ -242,7 +253,8 @@ class CancelCardTool:
 # ============================== other tools ==============================
 
 class UndoArgs(_A):
-    action_id: str = Field(default="last", description='动作 id，或 "last"=这次对话里最近一次已执行、能撤销的')
+    action_id: str = Field(default="last", description=(
+        '撤销哪一个：动作的标题或 id；"last"（省略就是它）=这次对话里最近做的那一个'))
     other_sessions: bool = Field(default=False, description=(
         "true：什么都不撤销，只列出别的对话里能撤销的动作和它们所在的对话（他说的是以前那次对话里的改动时"
         "用，再按他点名的那个 action_id 撤销）"))
@@ -310,8 +322,10 @@ class UndoTool:
             row = mine[0]
         else:
             row = led.get(ctx.user_id, a.action_id)
-            if row is None:
-                return fail(f"没有这个动作：{a.action_id}")
+            if row is None:          # named by its title: this conversation's only, like "last"
+                mine = [r for r in undoable(led, ctx.user_id) if session_of(r) == ctx.session_id]
+                aid = find(a.action_id, [Named(r.action_id, (r.summary,)) for r in mine], "能撤销的动作")
+                row = next(r for r in mine if r.action_id == aid)
         try:
             done = durable.outside_dbos(lambda: led.undo(ctx.user_id, row.action_id))
         except NotDecidable as e:
@@ -329,7 +343,7 @@ URL_FAILED = "无法打开该网址，请粘贴正文"
 class AddSourceArgs(_A):
     url: str | None = Field(default=None, description="网址")
     text: str | None = Field(default=None, max_length=20000, description="一段文字资料（贴进来的正文）")
-    title: str | None = Field(default=None, max_length=200)
+    title: str | None = Field(default=None, max_length=200, description="资料的标题，他说了才写；省略=程序从内容里取")
 
 
 class AddSourceTool:

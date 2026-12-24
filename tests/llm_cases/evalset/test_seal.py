@@ -7,7 +7,7 @@ def test_sealing_splits_every_case_file_back_into_the_same_text():
         text = f.read_text(encoding="utf-8")
         head, chunks = _chunks(text)
         assert head + "".join(chunks) == text
-        assert len(chunks) == sum(1 for ln in text.splitlines() if ln.startswith("- id:")), f.name
+        assert len(chunks) == sum(1 for ln in text.splitlines() if ln.startswith(("- id:", "- {id:"))), f.name
 
 
 def test_each_case_text_parses_alone_and_variants_of_a_failure_share_a_unit():

@@ -3,7 +3,9 @@ seeded path / graph (and an organized page for the card tools), the real ledger 
 SCRIPTED chat model and LLM - nothing here calls a paid API."""
 
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -15,6 +17,7 @@ from evowiki.assistant.contracts import MessageIn
 from evowiki.assistant.loop.context import TurnDeps
 from evowiki.assistant.loop.runner import run_turn
 from evowiki.assistant.service import AssistantService
+from evowiki.assistant.tools import names
 from evowiki.assistant.tools.actions.card_tools import URL_FAILED
 from evowiki.assistant.tools.actions.common import ActionDeps, Imported, ImportFailed
 from evowiki.assistant.tools.actions.registry import build_action_tools
@@ -32,6 +35,7 @@ from evowiki.llm.gateway import Gateway
 from evowiki.llm.log import CallLog
 from evowiki.llm.models import GatewayConfig, ModelRef
 from evowiki.llm.scripted import ScriptedChatProvider
+from evowiki.memory.markdown import render_memory_doc
 from evowiki.runtime.llm_calls import CountingGateway
 from evowiki.sources.agent_tools import SOURCE_CONTENT_NOTE
 from evowiki.store import bot as store
@@ -155,7 +159,7 @@ def test_bad_arguments_are_a_tool_error_and_write_nothing(env):
         ("split_page", {"page": P2, "parts": [{"title": "a", "node_id": "zzz"},
                                               {"title": "b"}]}),                      # unknown node
         ("merge_pages", {"pages": ["x", "y"], "title": "合"}),
-        ("reorder_path", {"order": ["nope"], "why": "x"}),
+        ("reorder_path", {"pages": ["nope"], "why": "x"}),
         ("split_node", {"node": "没有这个点"}),
         ("add_practice", {"page": "x", "kind": "question"}),
         ("set_deadline", {"goal_id": "nope", "deadline": "2026-12-01"}),
@@ -184,15 +188,15 @@ def test_replay_returns_the_same_row_even_after_the_learner_edited_the_draft(env
     assert len(env.rows()) == 1
 
 
-def test_reorder_and_postpone_carry_path_seen_and_the_ops_the_executor_knows(env):
-    res = env.run("reorder_path", order=[P3], why="第 3 页其实最基础")
+def test_reorder_to_the_front_and_after_a_page_carry_path_seen_and_the_ops_the_executor_knows(env):
+    res = env.run("reorder_path", pages=[P3], why="第 3 页其实最基础")
     row = env.ledger.get("u1", res.action.action_id)
     assert row.kind == "path_edit" and row.content["op"] == "reorder"
     assert row.content["path_seen"] == path_fingerprint(env.state().paths[PATH_ID])
     done = env.ledger.approve("u1", row.action_id)
     assert done.status == "executed", done.detail
     assert next(i.key for i in shown(env.state().paths[PATH_ID])) == P3
-    post = env.run("postpone", pages=[P3], after=P2, why="先学前面的")
+    post = env.run("reorder_path", pages=[P3], after=P2, why="先学前面的")
     assert env.ledger.get("u1", post.action.action_id).content["op"] == "postpone"
     assert env.ledger.approve("u1", post.action.action_id).status == "executed"
     assert [i.key for i in shown(env.state().paths[PATH_ID])] == [P1, P2, P3]
@@ -216,13 +220,12 @@ def test_split_node_with_parts_shows_them_and_lands_exactly_them(env):
 
 def test_graph_drafts_carry_graph_seen_and_execute(env):
     env.scripts["s"].push(SPLIT_PURPOSE, parts("总体", "样本"))
-    ctx = CTX.model_copy(update={"user_words": ("这个能再细一点吗？",)})
+    ctx = CTX.model_copy(update={"user_words": ("这个能再细一点吗？",), "current_words": ("这个能再细一点吗？",)})
     bad = env.tools["split_node"].run({"node": "n4", "words": "他没说过的话"}, ctx)
-    assert bad.action is None and env.scripts["s"].calls(SPLIT_PURPOSE) == 0   # words must be his
-    sp = env.tools["split_node"].run({"node": "n4", "why": "他说太大了",
-                                      "words": "这个能再细一点吗"}, ctx)
+    assert bad.action is None and env.scripts["s"].calls(SPLIT_PURPOSE) == 0   # his words are the program's to copy
+    sp = env.tools["split_node"].run({"node": "n4", "why": "他说太大了"}, ctx)
     c = env.ledger.get("u1", sp.action.action_id).content
-    assert (c["reason"], c["words"], "graph_seen" in c) == ("requested", "这个能再细一点吗", True)
+    assert (c["reason"], c["words"], "graph_seen" in c) == ("requested", "这个能再细一点吗？", True)
     done = env.ledger.approve("u1", sp.action.action_id)
     assert done.status == "executed", done.detail
     assert len(done.result["children"]) == 2 and env.scripts["s"].calls(SPLIT_PURPOSE) == 1
@@ -242,10 +245,11 @@ def test_new_page_with_a_path_carries_path_seen_and_index(env):
                                            ).content
 
 
-def test_write_page_after_without_a_path_is_refused(env):
+def test_write_page_after_a_page_finds_the_path_that_page_is_on(env):
     res = env.run("write_page", title="新的一页", after=P1)
-    assert res.error is not None and res.action is None
-    assert env.rows() == []
+    c = env.ledger.get("u1", res.action.action_id).content
+    assert (c["path_id"], c["index"]) == (PATH_ID, 1)
+    assert env.run("write_page", title="另一页", after="没有的页").action is None
 
 
 def test_write_page_refuses_a_node_the_path_already_shows_at_the_draft(env):
@@ -285,7 +289,7 @@ def test_path_cards_carry_page_id_live_and_after_reload(tmp_path, env):
     started = rec.model_copy(update={"page_ids": ("pg-1", None, "pg-3")})
     env.repo.commit(snap, Commit(wiki=[WikiEvent(event_id=env.ids("wev"), ts=NOW, body=PathSaved(
         record=started, action="page_started"))]))
-    call = ToolCall(id="c1", name="reorder_path", args={"order": [P3], "why": "x"})
+    call = ToolCall(id="c1", name="reorder_path", args={"pages": [P3], "why": "x"})
     deps = turn_deps(tmp_path, env, chat_turns(ChatTurn(tool_calls=(call,)), ChatTurn(text="好")),
                      list(env.tools.values()))
     ev = list(run_turn(deps, INFO, MessageIn(text="调整顺序")))
@@ -293,7 +297,7 @@ def test_path_cards_carry_page_id_live_and_after_reload(tmp_path, env):
     assert {i.key: i.page_id for i in act.items} == {P3: "pg-3", P1: "pg-1", P2: None}
     out = AssistantService(deps, applier=None, ledger=env.ledger).get_session("u1", "s1")
     assert {i.key: i.page_id for i in out.actions[0].items} == {P3: "pg-3", P1: "pg-1", P2: None}
-    post = env.run("postpone", pages=[P1])
+    post = env.run("reorder_path", pages=[P1], to="last")
     assert [i.page_id for i in post.action.items] == ["pg-1"]
 
 
@@ -327,7 +331,7 @@ def test_new_goal_carries_the_attached_materials_and_may_have_no_text(env):
     reader = MemorySourceReader({"u1": [(_src("s1", status="ready", title="线性代数讲义"), []),
                                         (_src("s2", sha="bb", status="ready", title="习题集"), [])]})
     tools = {t.spec.name: t for t in ungrounded(build_action_tools(replace(env.deps, sources=reader)))}
-    assert "source_ids" in tools["new_goal"].spec.description
+    assert "source_ids" in tools["new_goal"].spec.parameters["properties"]
     script_blocks(env, 2)
     res = tools["new_goal"].run({"source_ids": ["s1"]}, CTX)
     assert res.error is None, res.content
@@ -343,7 +347,7 @@ def test_new_goal_carries_the_attached_materials_and_may_have_no_text(env):
     row2 = env.ledger.get("u1", two.action.action_id)
     assert row2.content["source_ids"] == ["s1", "s2"] and row2.content["goal"] == "下周考这个"
     unknown = tools["new_goal"].run({"source_ids": ["nope"]}, CTX).error
-    assert unknown is not None and "nope" not in str(unknown)    # no internal id (review)
+    assert unknown is not None and "线性代数讲义" in unknown and "s1" not in unknown    # names, no internal id (review)
     assert tools["new_goal"].run({"goal": "  "}, CTX).error is not None     # no text, no material
     assert tools["new_goal"].run({"source_ids": ["s1"] * 6}, CTX).error is not None
     no_reader = env.run("new_goal", source_ids=["s1", "s2"])     # no reader: nothing proposed
@@ -353,7 +357,7 @@ def test_new_goal_carries_the_attached_materials_and_may_have_no_text(env):
 # --- the exceptions: settings, suggestions, undo ---------------------------------------------
 
 def test_settings_run_at_once_and_undo_puts_them_back(env):
-    res = env.run("bot_settings", changes={"today_cap": 2})
+    res = env.run("bot_settings", today_cap=2)
     assert res.error is None and res.action.status == "executed" and not res.action.confirm
     with env.pool.connection() as conn:
         assert store.get_settings(conn, "u1").today_cap == 2
@@ -364,7 +368,7 @@ def test_settings_run_at_once_and_undo_puts_them_back(env):
 
 
 def test_a_refused_setting_is_an_error(env):
-    res = env.run("bot_settings", changes={"levels": {"structure": "auto_undo"}})
+    res = env.run("bot_settings", ask_first=["suggestion"])
     assert res.error is not None and res.action is None
 
 
@@ -429,7 +433,7 @@ def test_drop_card_and_postpone_reviews(cards):
     assert cards.run("fix_card", card_id="nope", opinion="x").error is not None
     post = cards.run("postpone_reviews", days=3)
     assert post.error is None and post.action.status == "executed"
-    assert cards.run("postpone_reviews", days=3, scope="cells", cells=["zzz.x"]).error is not None
+    assert cards.run("postpone_reviews", days=3, cells=["zzz.x"]).error is not None
 
 
 def test_undo_a_draft_is_refused_with_the_ledgers_reason(env):
@@ -477,7 +481,7 @@ def test_a_turn_that_calls_split_page_yields_text_an_action_event_and_a_ledger_d
     assert st.messages[-1].actions == (act.action_id,)
     assert [c.action_id for c in st.actions] == [act.action_id]
     # the system prompt of a turn with action tools says drafts are not done
-    assert prov.chat_calls[0].prompt_version.startswith("assistant@v90+core+")   # every Skill
+    assert prov.chat_calls[0].prompt_version.startswith("assistant@v92+core+")   # every Skill
 
 
 def test_a_turn_with_bad_args_has_no_card_and_a_claim_without_a_tool_makes_none(tmp_path, env):
@@ -497,7 +501,7 @@ def test_a_turn_with_bad_args_has_no_card_and_a_claim_without_a_tool_makes_none(
 
 
 def test_session_get_replays_action_cards_with_the_ledgers_status(tmp_path, env):
-    call = ToolCall(id="c1", name="reorder_path", args={"order": [P3], "why": "x"})
+    call = ToolCall(id="c1", name="reorder_path", args={"pages": [P3], "why": "x"})
     prov = chat_turns(ChatTurn(tool_calls=(call,)), ChatTurn(text="草稿好了"))
     deps = turn_deps(tmp_path, env, prov, list(env.tools.values()))
     ev = list(run_turn(deps, INFO, MessageIn(text="调整顺序")))
@@ -538,6 +542,20 @@ def test_read_tools_read_and_make_no_model_calls_and_no_ledger_rows(env):
     assert env.scripts["s"].calls() == 0 and env.rows() == []
     for t in reads.values():
         assert t.spec.effect == "read" and not t.spec.acts
+
+
+def test_a_whole_name_is_that_point_though_other_names_hold_it():
+    from types import SimpleNamespace
+
+    from evowiki.assistant.tools.read_more import ReadGraphArgs, read_graph
+    nodes = [SimpleNamespace(id=i, name=n, definition="") for i, n in (("c1", "手摇磨豆机"), ("c2", "磨豆机"), ("c3", "豆子"))]
+    graph = SimpleNamespace(nodes=nodes, relations=[], node=lambda _i: None,
+                            parents=lambda i: ("c3",) if i == "c2" else (), children=lambda _i: ())
+    snap = SimpleNamespace(state=SimpleNamespace(graph=graph), k=SimpleNamespace(concept_ids=lambda: ()),
+                           kview=lambda _n: None)
+    d = SimpleNamespace(repo=SimpleNamespace(load=lambda _u: snap), clock=lambda: NOW)
+    assert "上级：c3「豆子」" in read_graph(ReadGraphArgs(node="磨豆机"), CTX, d).content
+    assert "有几个点匹配" in read_graph(ReadGraphArgs(node="磨豆"), CTX, d).content
 
 
 def test_node_known_confirm_item_is_sent_without_its_answer_and_a_wrong_answer_undoes(env):
@@ -785,3 +803,59 @@ def test_open_review_says_when_nothing_is_due(env):
     out = reads["open_review"].run({}, CTX)
     due = reads["read_reviews"].run({}, CTX).content
     assert (out.error is not None) == due.startswith("现在没有要复习的")
+
+
+def test_things_are_named_the_way_he_sees_them_and_a_wrong_name_lists_what_there_is(env):
+    title = next(i.title for i in shown(env.state().paths[PATH_ID]) if i.key == P3)
+    res = env.run("reorder_path", pages=f"《{title}》")              # one title, no list, no path
+    assert res.error is None and env.ledger.get("u1", res.action.action_id).content["pages"][0]["key"] == P3
+    goal = env.state().paths[PATH_ID].path.goal
+    named = env.run("set_deadline", goal_id=goal, deadline="2026-12-01")
+    assert named.error is None, named.content
+    bad = env.run("split_node", node="没有这个点")
+    assert bad.action is None and "「" in bad.error                   # says which points there are
+
+
+def test_bot_settings_say_until_when_and_what_to_ask_first(env):
+    day = NOW.date() + timedelta(days=5)
+    res = env.run("bot_settings", paused_until=day.isoformat(), kinds_off=["goal_idle"], ask_first=["structure"])
+    assert res.error is None, res.content
+    with env.pool.connection() as conn:
+        s = store.get_settings(conn, "u1")
+    assert s.paused == "until" and s.paused_until.astimezone(ZoneInfo(s.timezone)).date() == day
+    assert s.kinds["goal_idle"] is False and s.kinds["review_due"] is True and s.levels["structure"] == "ask"
+    for wrong in ({}, {"paused_until": "2020-01-01"}, {"paused": "today", "paused_until": day.isoformat()}):
+        assert env.run("bot_settings", **wrong).error is not None, wrong
+
+
+def test_a_card_is_named_by_its_question_and_his_message_is_the_opinion(cards):
+    c = next(iter(names.cards(cards.state())))
+    ctx = CTX.model_copy(update={"current_words": ("这张卡问得太绕",)})
+    res = cards.tools["fix_card"].run({"card_id": c.names[0], "cue": "z 说的是什么？", "answer": "离均值几个标准差。"}, ctx)
+    assert res.error is None, res.content
+    content = cards.ledger.get("u1", res.action.action_id).content
+    assert (content["card_id"], content["opinion"]) == (c.id, "这张卡问得太绕")
+
+
+def _remembering(cards, *lines, slug="MEMORY"):
+    content = render_memory_doc("全局记忆", user_pinned="\n".join(f"- {x}" for x in lines))
+    files = SimpleNamespace(list_files=lambda uid: [SimpleNamespace(slug=slug, content=content)])
+    tools = {t.spec.name: t for t in ungrounded(build_action_tools(replace(cards.deps, memory_files=files)))}
+    return lambda **args: tools["restyle_pages"].run(args, CTX)
+
+
+def test_old_pages_are_rewritten_by_a_convention_he_had_remembered(cards):
+    """「以后…记住」 lands in his memory file, not in the rules: 「以前的也照这条改」 found nothing to go by."""
+    said = "以后讲概念都先举例子再下定义"
+    res = _remembering(cards, said)()
+    assert res.error is None, res.content
+    row = cards.ledger.get("u1", res.action.action_id)
+    assert said in row.summary and [p["page_id"] for p in row.content["pages"]] == [cards.pid]
+    several = _remembering(cards, said, "我家猫叫年糕")
+    assert "我家猫叫年糕" in several().error and several(item_id="先举例子").error is None
+    assert "page_ids" in _remembering(cards, said, slug="stats")().error
+
+
+def test_two_cards_of_one_kind_for_a_section_are_refused_with_the_way_out(cards):
+    c = {"section_id": "s3", "cue": "标准差的单位是什么", "answer": "和数据相同"}
+    assert "合成一张" in cards.run("make_cards", page=cards.pid, cards=[c, c]).error

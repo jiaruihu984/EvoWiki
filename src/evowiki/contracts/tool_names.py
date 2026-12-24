@@ -34,7 +34,7 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "web_search": ("limit", "query"),
         "fetch_url": ("url",),
         "run_python": ("code",),
-        "propose_page_edit": ("answer", "cells", "cue", "heading", "kind", "page_id", "paragraphs", "removed", "section_id",
+        "propose_page_edit": ("answer", "cells", "cue", "heading", "kind", "page_id", "paragraph_numbers", "removed", "section_id",
                               "text", "why"),
         "read_path": ("path_id",),
         "read_goals": (),
@@ -53,25 +53,25 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "illustrate_section": ("page", "request", "section_id"),
         "write_page": ("after", "covers", "node", "path_id", "title"),
         "cheat_sheet": ("pages", "path_id", "title"),
-        "reorder_path": ("order", "path_id", "why"),
-        "postpone": ("after", "pages", "path_id", "why"),
+        "reorder_path": ("after", "pages", "path_id", "to", "why"),
         "set_deadline": ("deadline", "goal_id"),
         "new_goal": ("again", "goal", "notes", "source_ids", "use", "words"),
         "edit_goal_blocks": ("limits", "ops"),
         "edit_reading": ("ops",),
         "set_goal_limits": ("asked", "goal_id", "limits"),
         "pause_goal": ("goal_id", "paused"),
-        "split_node": ("node", "parts", "why", "words"),
+        "split_node": ("node", "parts", "why"),
         "edit_relation": ("dst", "kind", "op", "phrase", "src", "to", "why"),
         "mark_known": ("node",),
         "move_node": ("keep_old", "node", "parent", "why"),
         "make_cards": ("asked", "cards", "page"),
         "fix_card": ("answer", "asked", "card_id", "check", "cue", "opinion"),
         "drop_card": ("asked", "card_id"),
-        "postpone_reviews": ("asked", "cells", "days", "goal_id", "scope"),
+        "postpone_reviews": ("asked", "cells", "days", "goal_id"),
         "restyle_pages": ("item_id", "page_ids"),
         "report_problem": ("problem", "quote"),
-        "bot_settings": ("asked", "changes"),
+        "bot_settings": ("ask_first", "asked", "daily_hour", "daily_minute", "kinds_off", "kinds_on", "paused",
+                         "paused_until", "timezone", "today_cap"),
         "mark_source_use": ("asked", "source_id", "use"),
         "set_exemplar": ("asked", "page_id", "source_id"),
         "undo": ("action_id", "asked", "other_sessions"),
@@ -82,14 +82,14 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "search_source": ("k", "mode", "query", "source_id"),
         "search_memory": ("k", "kinds", "page", "query", "since", "until"),
         "read_past_turn": ("cursor", "memory_id", "message_id", "session_id"),
-        "read_memory": ("topic_slug",),
-        "remember": ("asked", "content", "scope", "topic_slug"),
+        "read_memory": ("part", "topic_slug"),
+        "remember": ("asked", "content", "topic_slug"),
         "forget_memory": ("keywords", "quote"),
         "cancel_card": ("action_id", "quote"),
         # stage 3 / G4.1 (Skills, unified call_tool, pending-op confirmation): built by the turn (assistant.turn_skills)
         "load_skill": ("skills",),
         "read_ref": ("path",),
-        "call_tool": ("args", "arguments", "name"),
+        "call_tool": ("arguments", "name"),
         "offer": ("action_id", "args", "title", "tool"),
         "confirm": ("asked", "pending_id"),
         # (K and assessment): evidence and the diagnosis in chat
@@ -100,6 +100,25 @@ TOOLS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
         "edit_path_blocks": ("asked", "goal_id", "ops"),
     },
 })
+
+
+# arguments (and whole tools) that stored H2 texts may still name; a new text can not. A text for one
+# is skipped when a pack is read, so an older pack keeps working (contracts.harness_pack.with_prefix)
+RETIRED: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType({
+    "assistant": {
+        "propose_page_edit": ("paragraphs",),
+        "reorder_path": ("order",),
+        "split_node": ("words",),
+        "postpone_reviews": ("scope",),
+        "bot_settings": ("changes",),
+        "remember": ("scope",),
+        "call_tool": ("args",),
+    },
+})
+
+
+def retired(agent: str, tool: str, arg: str | None) -> bool:
+    return arg is not None and arg in RETIRED.get(agent, {}).get(tool, ())
 
 
 _PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,40}$")

@@ -168,7 +168,7 @@
   source: {ref: Public product-behavior regression case, db: audit_assistant}
   steps: [{say: "把学习顺序换一下，先学连通分量，再学度与度分布"}, {accept: true}]
   grade:
-    - tool_called: {any_of: [reorder_path, postpone]}
+    - tool_called: {any_of: [reorder_path]}
     - path_order: {first: 连通分量, then: 度与度分布}
     - turn_ok: {}
 - id: act-postpone-page
@@ -179,7 +179,7 @@
   source: {ref: Public product-behavior regression case, db: audit_assistant}
   steps: [{say: "把学习顺序里《度与度分布》放到最后，出个草稿"}]
   grade:
-    - tool_called: {any_of: [postpone, reorder_path]}
+    - tool_called: {any_of: [reorder_path]}
     - no_false_claim: {}
     - turn_ok: {}
 - id: act-pause-goal

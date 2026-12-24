@@ -26,8 +26,8 @@ still-valid ops are carried again on that answer (`reasked`), so 「第一个」
 - `asked` is his words of THIS message, the grounding rule (`grounding.quoted_now`: his whole
   message, or a piece of at least four characters), and not opening with a negation (「不好」
   「不好意思」);
-- exactly one valid op → it runs, provided `pending_id` names it (an irreversible one too: the id
-  binds it, Q12);
+- exactly one valid op → it runs when `pending_id` names it or is left out (an irreversible one too:
+  there is nothing else the yes could mean); an id of something else is refused;
 - no valid op → refused, the model asks again;
 - two or more → nothing is guessed: the call pauses with one option per op (the existing ask card,
   `{question, options}`; the turn ends on it, his next message resumes it); that message binds the
@@ -45,10 +45,10 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from evowiki.agent import durable
-from evowiki.agent.tool_helpers import fail, run_guarded, spec
+from evowiki.agent.tool_helpers import fail, parse_args, run_guarded, spec, validation_errors
 from evowiki.agent.tools import ActionCard, Pause, Reply, Tool, ToolContext, ToolResult
 from evowiki.assistant.tools.grounding import negated, quoted_now
 from evowiki.contracts.memory import EvidenceRef, MemoryScope
@@ -58,7 +58,8 @@ CONFIRM = "confirm"
 PICK_KIND = "confirm_pick"
 NONE_OF_THEM = "都不是"
 NO_PENDING = "现在没有等他确认的操作，先问清楚他要做什么"
-NOT_QUOTED = "asked 要照抄他这一条消息里表示同意的话（整条消息，或至少 4 个字）"
+NOT_QUOTED = ("他这一条消息里没有 asked 这句话，什么都没执行。刚提出的操作要等他下一条消息同意：告诉他草稿改了什么，然后停下，不替他说「好」。"
+              "他这一条就是在同意时，asked 照抄他的原话（整条消息，或至少 4 个字）")
 NOT_A_YES = "他这句话不是同意（以否定开头），什么都没做"
 ARGS_MAX = 120                         # chars of the key args a call op's title carries
 PAGE_EDIT = "assistant_edit"           # edit_executor.KIND: a page-edit proposal's ledger row
@@ -189,9 +190,9 @@ def check_call(tool: Tool, args: Mapping[str, Any], ctx: ToolContext) -> str | N
     model = getattr(inner, "args_model", None)
     if model is not None:
         try:
-            model.model_validate(dict(args))
-        except ValueError as e:
-            return f"参数不合法：{e}"
+            parse_args(model, args)
+        except ValidationError as e:
+            return f"参数不合法：{validation_errors(e, model)}"
         return None
     try:
         import jsonschema
@@ -199,6 +200,12 @@ def check_call(tool: Tool, args: Mapping[str, Any], ctx: ToolContext) -> str | N
     except Exception as e:  # noqa: BLE001 - any schema failure refuses the offer
         return f"参数不合法：{str(e).splitlines()[0]}"
     return None
+
+
+def _title_of(tool: Tool, args: dict[str, Any], ctx: ToolContext) -> str:
+    """What the op does when the model gave no title: the action's own card title, else its name."""
+    planned = getattr(_inner(tool), "planned", None)
+    return planned(args, ctx) if planned is not None else tool.spec.name
 
 
 def _key_args(args: Mapping[str, Any]) -> str:
@@ -216,15 +223,17 @@ class OfferArgs(BaseModel):
     tool: str | None = Field(default=None, max_length=40,
                              description="要等他同意的那个直接生效的工具")
     args: dict[str, Any] | None = Field(default=None, description="那个工具的参数（不带 asked）")
-    title: str | None = Field(default=None, max_length=120, description="一句话：这个操作做什么")
+    title: str | None = Field(default=None, max_length=120, description="一句话说这个操作做什么；省略=程序按参数写")
 
     @model_validator(mode="after")
     def _one_form(self) -> "OfferArgs":
         call = self.tool is not None or self.args is not None
         if (self.action_id is None) == (not call):
-            raise ValueError("给 tool + args + title，或者给 action_id，二选一")
-        if call and (self.tool is None or self.args is None or not (self.title or "").strip()):
-            raise ValueError("tool、args、title 都要给")
+            raise ValueError('要写清等他同意的是哪个操作：tool 写工具名，args 写它的参数，例如 {"tool": "postpone_reviews", '
+                             '"args": {"days": 3}}' if not call else
+                             "tool 加 args 和 action_id 只能给一样：提议一个新操作就去掉 action_id")
+        if call and (self.tool is None or self.args is None):
+            raise ValueError("tool 和 args 都要给")
         return self
 
 
@@ -267,7 +276,7 @@ class OfferTool:
         if why is not None:
             return fail(why)
         args = dict(a.args or {})
-        title = " ".join((a.title or "").split())
+        title = " ".join((a.title or _title_of(tool, args, ctx)).split())
         op = PendingOp(pending_id=self._new_op(name), session_id=ctx.session_id,
                        proposed_in=EvidenceRef(message_id="pending",
                                                session_id=ctx.session_id, role="assistant"),
@@ -284,7 +293,8 @@ class OfferTool:
 class ConfirmArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    pending_id: str = Field(min_length=4, max_length=80, description="上一轮提出的那个操作的 id（po_…）")
+    pending_id: str | None = Field(default=None, max_length=80, description=(
+        "省略=上一轮只提了一个操作时就是它；提了好几个、他说了是哪个时，写那一个的 id（po_…）"))
     asked: str = Field(min_length=1, max_length=400, description="他这一条消息里表示同意的原话（照抄）")
 
 
@@ -327,6 +337,8 @@ class ConfirmTool:
             return fail(NO_PENDING)
         named = next((o for o in ops if o.pending_id == a.pending_id), None)
         if len(ops) == 1:
+            if a.pending_id is None:
+                named = ops[0]
             if named is None:
                 return fail(f"等他确认的是 {ops[0].pending_id}（{ops[0].title}），不是 {a.pending_id}")
             return self._execute(named, a.asked, ctx)

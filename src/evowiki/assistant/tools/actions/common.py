@@ -19,7 +19,8 @@ from evowiki.actions.ledger import (
 )
 from evowiki.agent import durable
 from evowiki.agent.effects import EffectConflict
-from evowiki.agent.tool_helpers import fail, run_guarded, spec
+from evowiki.agent.refs import NotNamed
+from evowiki.agent.tool_helpers import fail, parse_args, run_guarded, spec, validation_errors
 from evowiki.agent.tools import ActionCard, ActionItem, ToolContext, ToolResult
 from evowiki.bot.bot_schemas import GOAL_RESULT, section_of
 from evowiki.bot.executors_assistant import SCOPES
@@ -227,14 +228,18 @@ class _ActionTool:
         """Why `args` would be refused now (None: they would build), writing nothing: the schema
         and the build against the current snapshot (assistant.pending's `offer` / `confirm`)."""
         try:
-            a = self._args.model_validate(args)
+            a = parse_args(self._args, args)
         except ValidationError as e:
-            return f"参数不合法：{e.errors(include_url=False)[0]['msg']}"
+            return f"参数不合法：{validation_errors(e, self._args)}"
         try:
             self._build(a, self._deps.repo.load(ctx.user_id), ctx, self._deps)
-        except Refused as e:
+        except (Refused, NotNamed) as e:
             return str(e)
         return None
+
+    def planned(self, args: dict[str, Any], ctx: ToolContext) -> str:
+        """What `args` would do, as the card would say it (`offer`'s title); call after `dry_run`."""
+        return self._build(parse_args(self._args, args), self._deps.repo.load(ctx.user_id), ctx, self._deps).title
 
     def _run(self, a: BaseModel, ctx: ToolContext) -> ToolResult:
         d = self._deps
@@ -370,6 +375,9 @@ class _ActionTool:
             note = (row.result or {}).get("note")
             if note:                     # done, with a part that did not happen (its reason)
                 return f"已执行：{card.title}。但{note}，要照实告诉用户。（action_id={row.action_id}）"
+            if row.kind == "card_new":
+                return (f"已执行：{card.title}。卡只在复习里出现，页面正文没有变，不要说加进了页面。用户可以在卡片上撤销。"
+                        f"（action_id={row.action_id}）")
             if not card.can_undo:
                 return f"已执行：{card.title}。（action_id={row.action_id}）"
             return f"已执行：{card.title}。用户可以在卡片上撤销。（action_id={row.action_id}）"

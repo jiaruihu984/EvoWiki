@@ -144,7 +144,7 @@ class TavilyProvider:
 class Args(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    query: str = Field(min_length=1, max_length=300)
+    query: str = Field(min_length=1, max_length=300, description="搜索词，像在搜索引擎里那样写；不要带他的姓名等个人信息")
     limit: int = Field(default=5, ge=1, le=8, description="最多返回几条，1–8")
 
 

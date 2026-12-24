@@ -11,8 +11,10 @@ from evowiki.agent.catalog import (
     ReadRefTool,
     SkillError,
     activate,
+    decode_call_tool_args,
     load_library,
 )
+from evowiki.agent.refs import Named, find
 from evowiki.agent.tools import ToolContext
 
 CTX = ToolContext(user_id="u1", session_id="s1")
@@ -155,3 +157,56 @@ def test_a_session_with_attachments_preloads_plan_goal_too():
     p = preload(learn_goal=False, session_attachments=True, message_attachments=False,
                 wrong_answer=False, open_blocks=False)
     assert p.skills == ("plan-goal", "sources")
+
+
+def test_a_reference_given_to_load_skill_and_a_skill_given_to_read_ref_are_loaded(tmp_path):
+    """The names say which is which, so mixing them up costs no round (live)."""
+    _skill(tmp_path, "a-one", refs={"graph": ("改图谱时", [], "先看点")})
+    act = Activation(load_library(tmp_path))
+    ref = LoadSkillTool(lambda: act).run({"skills": ["a-one/graph"]}, CTX)
+    assert ref.error is None and "先看点" in ref.content and ref.loaded == ("a-one/graph",)
+    skill = ReadRefTool(lambda: act).run({"path": "a-one"}, CTX)
+    assert skill.error is None and "规则一" in skill.content and skill.loaded == ("a-one",)
+
+
+@pytest.mark.parametrize("raw", [
+    {"arguments": {"name": "t", "arguments": {"a": 1}}}, {"arguments": {"name": "t", "args": {"a": 1}}},
+    {"arguments": {"name": "t"}, "args": {"a": 1}}, {"name": "call_tool", "arguments": {"name": "t", "args": {"a": 1}}}])
+def test_a_call_written_one_level_too_deep_is_read(raw):
+    assert decode_call_tool_args(raw) == ("t", {"a": 1})
+
+
+def test_a_tools_own_name_argument_is_not_taken_for_the_call():
+    assert decode_call_tool_args({"name": "t", "arguments": {"name": "甲"}}) == ("t", {"name": "甲"})
+    assert "arguments" in decode_call_tool_args({"arguments": {"name": "甲", "a": 1}}).error
+
+
+def test_a_pages_link_names_the_page():
+    pages = [Named("pg_1", ("甲",)), Named("pg_2", ("乙",))]
+    assert find("#p:pg_2", pages, "页面") == find("p:pg_2", pages, "页面") == "pg_2"
+
+
+def test_skills_that_do_not_fit_in_one_result_are_left_and_named(tmp_path):
+    """A tool result holds 12000 characters: whole Skills are given as long as they fit, and the
+    result says which ones were not loaded (they are not marked as loaded)."""
+    for i, key in enumerate(("a", "b", "c")):
+        _skill(tmp_path, key, body=f"规则{key}" + "字" * 5000, order=i)
+    act = Activation(load_library(tmp_path))
+    r = LoadSkillTool(lambda: act).run({"skills": ["a", "b", "c"]}, CTX)
+    assert r.error is None and r.loaded == ("a", "b")
+    assert "规则a" in r.content and "规则b" in r.content and "规则c" not in r.content
+    assert "还没有载入：c" in r.content
+
+
+def test_any_four_real_skills_can_be_asked_for_at_once(monkeypatch):
+    from itertools import combinations
+
+    from evowiki.assistant.skills import library
+    from tests.harness.test_tool_names import _assistant
+
+    tools = {t.spec.name: t for t in _assistant(monkeypatch)}
+    for keys in combinations(library().keys(), 4):
+        act = Activation(library())
+        r = LoadSkillTool(lambda act=act: act, tools.get).run({"skills": list(keys)}, CTX)
+        assert r.error is None and r.loaded, keys
+        assert all(k in r.loaded or k in r.content for k in keys)

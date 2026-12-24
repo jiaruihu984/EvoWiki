@@ -256,6 +256,21 @@ def test_typed_over_the_grid_leaves_the_rest_on_a_grid_and_a_stop_ends_it(env, t
     assert "摸底结束" in chat.seen[0].messages[-1].text
 
 
+def test_the_block_he_names_with_the_stop_is_the_one_he_starts_from(env, tmp_path):
+    repo = env[0]
+    res = opened(env)
+    deps, info, _store, chat = turn_env(env, tmp_path, ask_check_of(repo))
+    ev = list(run_turn(deps, info, confirm(res)))
+    blocks = next(e for e in ev if e.type == "ask").payload["blocks"]
+    chat.seen.clear()
+    env[1].push(TYPED_PURPOSE, {"marks": [], "stop": True, "start": 2})
+    list(run_turn(deps, info, MessageIn(text=f"不摸底了，直接从「{blocks[1]['name']}」开始")))
+    state = repo.load("u1").state
+    m = state.maps[state.drafts[res.draft.draft_id].map_id]
+    assert next(n.name for n in m.children(None) if n.kind == "region") == blocks[1]["name"]
+    assert f"从「{blocks[1]['name']}」开始" in chat.seen[0].messages[-1].text
+
+
 def test_a_typed_answer_to_a_question_is_recorded_as_the_option_it_names(env, tmp_path):
     """The composer says 回答上面的问题: words that mean an option are that answer (the question is not asked again); words
     that mean none leave it open and record nothing."""

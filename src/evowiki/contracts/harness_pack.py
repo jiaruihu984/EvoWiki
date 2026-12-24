@@ -21,6 +21,13 @@ class HarnessInvalid(ValueError):
     """A key or value the pack may not hold; the message is the plain reason."""
 
 
+def _retired(name: str) -> bool:
+    dim, _, rest = name.partition(".")
+    agent, _, path = rest.partition(".")
+    tool, _, arg = path.partition(".")
+    return dim == "H2" and tool_names.retired(agent, tool, arg or None)
+
+
 def validate(name: str, value: object) -> Value:
     k = key_of(name)
     if k is None:
@@ -193,8 +200,10 @@ class HarnessPack:
         return out
 
     def with_prefix(self, prefix: str) -> dict[str, Value]:
-        """The stored values under `prefix` (stored names: one with no key is HarnessInvalid)."""
-        return {n: validate(n, v) for n, v in self.values.items() if n.startswith(prefix)}
+        """The stored values under `prefix` (stored names: one with no key is HarnessInvalid; the text
+        of an argument a tool no longer has is left out)."""
+        return {n: validate(n, v) for n, v in self.values.items()
+                if n.startswith(prefix) and not _retired(n)}
 
 
 EMPTY = HarnessPack(0, {})

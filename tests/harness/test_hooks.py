@@ -195,3 +195,9 @@ def test_self_check_notes_clipped_as_a_whole():
     assert joined.endswith(CLIP_MARK)
     assert len(joined) == HOOK_OUTPUT_MAX + len(CLIP_MARK)
     assert out.notes[:13] == tuple(notes[:13])
+
+
+def test_self_check_notes_without_ok_are_a_problem_found():
+    script = _turns(turn(call("report", notes=["第二节缺例子"])))
+    out = run_hook(_step("deep.after_write"), brief="草稿", tools=[ReadPage()], converse=script, ctx=CTX)
+    assert (out.ok, out.notes, len(out.calls)) == (False, ("第二节缺例子",), 1)

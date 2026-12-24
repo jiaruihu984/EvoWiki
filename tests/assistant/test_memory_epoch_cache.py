@@ -80,7 +80,7 @@ def test_read_memory_and_remember_enforce_user_isolation_and_pinned_protection()
 
     # remember appends to user_pinned without overwriting existing pinned line and emits memory_delta
     res_rem = rem_tool.run(
-        {"content": "每天晚上学 45 分钟", "scope": "global"},
+        {"content": "每天晚上学 45 分钟"},
         ctx1,
     )
     assert res_rem.error is None, res_rem.content
@@ -127,7 +127,7 @@ def test_epoch_frozen_memory_snapshot_keeps_system_byte_stable_and_skips_live_pr
     assert "原始背景" in sys1
 
     # Mid-epoch remember writes to store, but epoch_snap stays frozen and delta goes to user context
-    RememberTool(ports).run({"content": "刚记住的偏好", "scope": "global"}, ToolContext(user_id="u1", session_id="s1"))
+    RememberTool(ports).run({"content": "刚记住的偏好"}, ToolContext(user_id="u1", session_id="s1"))
     sys2, _h2, asked2, _ = _context(
         deps, info, MessageIn(text="再举个例子"), st, CarryOver(page_summary=""), actx, DEFAULT_POLICY,
         memory_snapshot=epoch_snap,
@@ -159,7 +159,7 @@ def test_remember_refuses_when_full_without_silent_loss_or_fake_delta():
     files.put("u1", "MEMORY", full_global, kind="index", actor="user", now=NOW)
 
     # Promoting existing auto_dreamed entry to user_pinned on a full 200-line file succeeds without losing old items
-    promo_res = tool.run({"content": "old0", "scope": "global"}, ctx)
+    promo_res = tool.run({"content": "old0"}, ctx)
     assert promo_res.error is None, promo_res.content
     assert promo_res.data["memory_delta"] == "- old0"
     promo_doc = files.get("u1", "MEMORY")
@@ -170,7 +170,7 @@ def test_remember_refuses_when_full_without_silent_loss_or_fake_delta():
     assert "- old192" in promo_doc.content
 
     # Writing a new pinned item when auto_dreamed has room compresses auto_dreamed cleanly
-    res_pin_compress = tool.run({"content": "NewItem817", "scope": "global"}, ctx)
+    res_pin_compress = tool.run({"content": "NewItem817"}, ctx)
     assert res_pin_compress.error is None, res_pin_compress.content
     assert res_pin_compress.data["memory_delta"] == "- NewItem817"
     after_compress = files.get("u1", "MEMORY")
@@ -183,7 +183,7 @@ def test_remember_refuses_when_full_without_silent_loss_or_fake_delta():
     assert len(full_topic.splitlines()) == MAX_TOPIC_LINES
     files.put("u1", "linear-algebra", full_topic, kind="topic", title="线性代数", actor="user", now=NOW)
     res_t = tool.run(
-        {"content": "NewTopicItem", "scope": "topic", "topic_slug": "linear-algebra"},
+        {"content": "NewTopicItem", "topic_slug": "linear-algebra"},
         ctx,
     )
     assert res_t.error is not None
@@ -199,7 +199,7 @@ def test_remember_refuses_when_full_without_silent_loss_or_fake_delta():
     maxed_pinned = render_memory_doc("全局记忆", user_pinned="\n".join(f"- pin{i}" for i in range(MAX_INJECT_ITEMS)))
     files.put("u2", "MEMORY", maxed_pinned, kind="index", actor="user", now=NOW)
     ctx2 = ToolContext(user_id="u2", session_id="s2")
-    res_p = tool.run({"content": "OverflowPin", "scope": "global"}, ctx2)
+    res_p = tool.run({"content": "OverflowPin"}, ctx2)
     assert res_p.error is not None
     assert "memory_delta" not in res_p.data
     assert res_p.data.get("code") == "memory_limit_exceeded"
@@ -211,7 +211,7 @@ def test_remember_refuses_when_full_without_silent_loss_or_fake_delta():
     assert stored_p.content == maxed_pinned
 
     # Duplicate against maxed user_pinned file succeeds without failing capacity
-    res_dup_pin = tool.run({"content": "pin0", "scope": "global"}, ctx2)
+    res_dup_pin = tool.run({"content": "pin0"}, ctx2)
     assert res_dup_pin.error is None
     assert res_dup_pin.data.get("already_present") is True
     assert "memory_delta" not in res_dup_pin.data
@@ -254,7 +254,7 @@ def test_remember_merges_concurrent_pinned_update_via_expected_version_retry(poo
 
     monkeypatch.setattr(files, "put", interleave_once)
     res = RememberTool(ports).run(
-        {"content": "ToolPinned", "scope": "global"},
+        {"content": "ToolPinned"},
         ToolContext(user_id="user_retry_merge", session_id="s1"),
     )
     assert res.error is None, res.content
@@ -286,7 +286,7 @@ def test_remember_merges_concurrent_pinned_update_via_expected_version_retry(poo
 
     monkeypatch.setattr(files, "put", interleave_once_auto)
     res_auto = RememberTool(ports).run(
-        {"content": "ToolAuto", "scope": "global"},
+        {"content": "ToolAuto"},
         ToolContext(user_id="user_retry_merge", session_id="s1"),
     )
     assert res_auto.error is None, res_auto.content
@@ -316,7 +316,7 @@ def test_remember_merges_concurrent_pinned_update_via_expected_version_retry(poo
 
     monkeypatch.setattr(files, "put", interleave_once_create)
     res_create = RememberTool(ports).run(
-        {"content": "CreatedSecond", "scope": "topic", "topic_slug": "physics"},
+        {"content": "CreatedSecond", "topic_slug": "physics"},
         ToolContext(user_id="user_retry_merge", session_id="s1"),
     )
     assert res_create.error is None, res_create.content
@@ -363,7 +363,7 @@ def test_remember_persistent_conflict_fails_without_overwrite_or_fake_delta(pool
 
     monkeypatch.setattr(files, "put", always_conflict)
     res = RememberTool(ports).run(
-        {"content": "BlockedItem", "scope": "global"},
+        {"content": "BlockedItem"},
         ToolContext(user_id="user_retry_exhaust", session_id="s1"),
     )
     assert attempts["count"] == RememberTool.MAX_CONFLICT_ATTEMPTS
@@ -453,7 +453,7 @@ def test_g5_production_build_assistant_e2e_wiring(pool, tmp_path):
     chat_queue: list[ChatTurn] = [
         # Turn 1: call read_memory, then remember, then answer
         ChatTurn(tool_calls=(ToolCall(id="tc_r1", name="read_memory", args={"topic_slug": "MEMORY"}),)),
-        ChatTurn(tool_calls=(ToolCall(id="tc_m1", name="remember", args={"asked": "帮我记下每晚八点复习线性代数", "content": "每晚八点复习线性代数", "scope": "global"}),)),
+        ChatTurn(tool_calls=(ToolCall(id="tc_m1", name="remember", args={"asked": "帮我记下每晚八点复习线性代数", "content": "每晚八点复习线性代数"}),)),
         ChatTurn(text="好的，已经记下你每晚八点复习线性代数。"),
         # Turn 2 (same epoch): plain answer
         ChatTurn(text="我们可以从特征值的几何意义开始。"),
@@ -687,3 +687,19 @@ def test_g5_production_build_assistant_e2e_wiring(pool, tmp_path):
     finally:
         svc.shutdown(wait=True)
         assert svc.turn_deps.async_compactor._closed is True
+
+
+def test_a_long_topic_is_read_to_its_last_entry():
+    ports, files = _ports()
+    ctx = ToolContext(user_id="u1", session_id="s1")
+    for i in range(9):
+        assert RememberTool(ports).run({"topic_slug": "math", "content": f"第{i}条" + "字" * 850}, ctx).error is None
+    tool = ReadMemoryTool(ports)
+    first = tool.run({"topic_slug": "math"}, ctx)
+    assert "part=2" in first.content and "第8条" not in first.content
+    second = tool.run({"topic_slug": "math", "part": 2}, ctx)
+    assert "第8条" in second.content and "读完了" in second.content
+    both = first.content + second.content
+    assert all(both.count(f"第{i}条") == 1 for i in range(9))
+    assert "一共 2 部分" in tool.run({"topic_slug": "math", "part": 3}, ctx).error
+    assert files.get("u1", "math") is not None

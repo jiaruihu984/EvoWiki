@@ -72,7 +72,7 @@ def _flow(services, tmp_path, settings):
         ChatTurn(tool_calls=(ToolCall(id="c2r", name="read_ref", args={"path": "edit-wiki/pages"}),)),
         ChatTurn(tool_calls=(ToolCall(id="c3", name="propose_page_edit", args={
             "kind": "add_section", "heading": "补充：z=-1", "text": NEW_TEXT, "cue": "z=-1 表示什么？", "answer": "比均值低一个标准差。",
-            "why": "刚问过", "paragraphs": []}),)),
+            "why": "刚问过", "paragraph_numbers": []}),)),
         ChatTurn(text="好的。")])
     gw = Gateway(CFG, CallLog(tmp_path / "c.jsonl"), mode="record", providers={
         "scripted": ScriptedChatProvider("scripted", lambda m, r: next(outs),

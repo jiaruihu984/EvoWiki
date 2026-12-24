@@ -67,7 +67,7 @@ def build_tools(*, pages: PageStore, kview: KView,
     tools: list[Tool] = [
         SearchWikiTool(pages),
         ReadPageTool(pages),
-        ReadKTool(kview, names),
+        ReadKTool(kview, names, spoken=True),
     ]
     if search is not None or os.environ.get(TAVILY_ENV, "").strip():
         tools.append(WebSearchTool(search if search is not None else TavilyProvider.from_env()))

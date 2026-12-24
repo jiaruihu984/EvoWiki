@@ -145,5 +145,5 @@ def test_the_tool_is_offered_chat_first_without_a_note_or_a_material_list(env):
     tools = {t.spec.name: t for t in build_action_tools(env.deps)}
     s = tools["revise_page"].spec
     assert set(s.parameters["properties"]) == {"page_id", "source_ids"}
-    assert s.acts and "add_source" in s.description and "不要让用户从资料列表里挑" in s.description
+    assert s.acts and "add_source" in s.description and "不要让他挑" in s.parameters["properties"]["source_ids"]["description"]
     assert "按讲义改" in s.description and "老师讲的不一样" in s.description

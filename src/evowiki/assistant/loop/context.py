@@ -257,15 +257,15 @@ def _page_part(page: PageView, page_max: int = PAGE_MAX) -> TextPart | None:
     shown: list[str] = []
     left: list[str] = []
     room = page_max
-    for s in page.sections:
+    for n, s in enumerate(page.sections, 1):      # he says 「第二节」: the number is given, not counted by the model
         if not s.body:
             continue
         if not left and (len(s.body) <= room or not shown):
-            shown.append(f"## {s.heading}（段 id：{s.section_id}）\n{s.body[:room]}")
+            shown.append(f"## {s.heading}（第 {n} 节，段 id：{s.section_id}）\n{s.body[:room]}")
             room -= min(len(s.body), room)
             if len(s.body) <= page_max:
                 continue
-        left.append(f"- {s.section_id} · {s.heading}")
+        left.append(f"- {s.section_id} · {s.heading}（第 {n} 节）")
     if not shown and not page.checks:
         return None
     text = "\n\n".join(shown)
@@ -273,7 +273,8 @@ def _page_part(page: PageView, page_max: int = PAGE_MAX) -> TextPart | None:
         text += "\n\n确认题状态（独立于正文）：\n" + "\n".join(page.checks)
     if left:
         text += f"\n\n{PAGE_LEFT}\n" + "\n".join(left)
-    return TextPart(text=f"{PAGE_HEAD}\n{READ_SCOPE}\n{fence(text)}")
+    here = f"这一页是《{page.title}》：读它、改它都不用写是哪一页；正文里的链接指的是别的页。"
+    return TextPart(text=f"{PAGE_HEAD}\n{here}\n{READ_SCOPE}\n{fence(text)}")
 
 
 def _asked(question: str) -> str:

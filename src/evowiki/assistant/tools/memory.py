@@ -10,7 +10,15 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from evowiki.agent.tool_helpers import SEARCH_CHARS, clip, fail, run_guarded, spec
+from evowiki.agent.tool_helpers import (
+    SEARCH_CHARS,
+    clip,
+    fail,
+    part_text,
+    parts_of,
+    run_guarded,
+    spec,
+)
 from evowiki.agent.tools import ToolContext, ToolResult
 from evowiki.contracts.memory import visible_memory_generation
 from evowiki.conversation.forgotten import forgotten_of
@@ -58,12 +66,12 @@ def _split_id(memory_id: str) -> tuple[str, str] | None:
 MEMORY_TOOLS = frozenset({"search_memory", "read_past_turn", "read_memory"})
 
 READ_MEMORY_DESCRIPTION = (
-    "按主题标识（topic_slug）读取用户的持久化 Markdown 记忆文件（MEMORY.md 或 topics/<slug>.md）。"
-    "省略或填 MEMORY 读取全局索引及可用主题列表。结果仅作历史背景参考，优先级低于本轮用户指令。"
+    "读他的长期记忆：省略 topic_slug 读全局记忆和有哪些主题，给 topic_slug 读那个主题的。"
+    "一次读不完时，结果末尾会说一共几部分。结果只作背景参考，以他这一轮说的为准。"
 )
 REMEMBER_DESCRIPTION = (
-    "把用户明确要求记住的长期背景或主题信息直接写入 Markdown 记忆文件（MEMORY.md 或 topics/<slug>.md）。"
-    "写进受保护的 user_pinned 区，后台整理不会改；从下一轮起生效。"
+    "把他明确要长期记住的事记下来：他的背景、对讲解和页面的偏好、某门课的约定。后台整理不会改它，从下一轮起生效。"
+    "不用它：「以后照这页的样子写」是设样板页，用 set_exemplar（载入 settings）；这一次的要求照做就行，不记。"
 )
 
 
@@ -73,8 +81,13 @@ class ReadMemoryArgs(BaseModel):
     topic_slug: str = Field(
         default="MEMORY",
         max_length=80,
-        description="主题标识（如 linear-algebra），填 MEMORY 或 index 读取全局索引与主题目录",
+        description="哪个主题，写它的标识（如 linear-algebra）；省略=全局记忆和主题目录",
     )
+    part: int = Field(default=1, ge=1, description="第几部分，从 1 数；上次没读完时，照结果末尾给的写")
+
+
+def _no_part(text: str, part: int) -> ToolResult:
+    return fail(f"没有第 {part} 部分，一共 {len(parts_of(text, TURN_CHARS))} 部分")
 
 
 class ReadMemoryTool:
@@ -121,7 +134,11 @@ class ReadMemoryTool:
             if not lines:
                 return ToolResult(content=memory_fenced("还没有保存的 Markdown 记忆。"))
             data = {"sources_sessions": list(dict.fromkeys(sources_sessions))} if sources_sessions else {}
-            return ToolResult(content=memory_fenced(clip("\n\n".join(lines), TURN_CHARS)), summary="MEMORY", data=data)
+            whole = "\n\n".join(lines)
+            text = part_text(whole, a.part, TURN_CHARS)
+            if text is None:
+                return _no_part(whole, a.part)
+            return ToolResult(content=memory_fenced(text), summary="MEMORY", data=data)
         try:
             slug = normalize_slug(raw_slug)
         except ValueError as exc:
@@ -131,8 +148,12 @@ class ReadMemoryTool:
             return fail(f"找不到主题记忆：{slug}")
         sources_sessions = extract_entry_sessions(rec.content)
         data = {"sources_sessions": sources_sessions} if sources_sessions else {}
+        whole = strip_entry_provenance(rec.content)
+        text = part_text(whole, a.part, TURN_CHARS)
+        if text is None:
+            return _no_part(whole, a.part)
         return ToolResult(
-            content=memory_fenced(clip(strip_entry_provenance(rec.content), TURN_CHARS)),
+            content=memory_fenced(text),
             summary=slug,
             data=data,
         )
@@ -145,14 +166,9 @@ class RememberArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1, max_length=1000, description="要记住的一条明确内容")
-    scope: Literal["global", "topic"] = Field(default="global", description="global 写入 MEMORY.md；topic 写入 topics/<slug>.md")
-    topic_slug: str | None = Field(default=None, max_length=80, description="scope=topic 时必填的主题标识")
-
-    @model_validator(mode="after")
-    def _topic_required(self) -> "RememberArgs":
-        if self.scope == "topic" and not (self.topic_slug and self.topic_slug.strip()):
-            raise ValueError("scope=topic 时必须提供 topic_slug")
-        return self
+    topic_slug: str | None = Field(default=None, max_length=80, description=(
+        "只对某一门课或某个专题有效时写它的标识：小写英文和连字符，如 linear-algebra，已有的见 read_memory；"
+        "对所有学习都有效就省略"))
 
 
 class RememberTool:
@@ -190,9 +206,10 @@ class RememberTool:
         if self._ports.files is None:
             return fail("Markdown 记忆存储未接入")
         try:
-            slug = "MEMORY" if a.scope == "global" else normalize_slug(a.topic_slug or "")
-            if a.scope == "topic" and slug.lower() in RESERVED_TOPICS:
-                return fail(f"「{a.topic_slug}」是全局记忆用的名字，请给这个主题换一个名字；要对所有主题都有效就用 scope=global")
+            topic = (a.topic_slug or "").strip()
+            slug = normalize_slug(topic) if topic else "MEMORY"
+            if topic and slug.lower() in RESERVED_TOPICS:
+                return fail(f"「{a.topic_slug}」是全局记忆用的名字，请给这个主题换一个名字；要对所有主题都有效就省略 topic_slug")
             entry = format_memory_entry(a.content)
         except ValueError as exc:
             return fail(str(exc))
@@ -226,23 +243,23 @@ class RememberTool:
                 if slug == "MEMORY":
                     if exc.reason == "pinned_entries":
                         msg = (
-                            f"全局记忆 {exc.slug} 的 user_pinned 条目数已满"
+                            f"全局记忆的条目数已满"
                             f"（写入后 {exc.pinned_entries}/{exc.max_pinned_entries} 条），"
                             f"为避免静默截断或覆盖旧记忆，本次未写入。"
-                            f"请先向用户确认以下合并精简方案，或改存到具体主题文件（scope='topic'）。{diff_preview}"
+                            f"请先向用户确认以下合并精简方案，或改存到具体主题文件（给 topic_slug）。{diff_preview}"
                         )
                     elif exc.reason == "pinned_tokens":
                         msg = (
-                            f"全局记忆 {exc.slug} 的 user_pinned token 数已满"
+                            f"全局记忆的 token 数已满"
                             f"（写入后 {exc.pinned_tokens}/{exc.max_pinned_tokens} tokens），"
                             f"为避免静默截断或覆盖旧记忆，本次未写入。"
-                            f"请先向用户确认以下合并精简方案，或改存到具体主题文件（scope='topic'）。{diff_preview}"
+                            f"请先向用户确认以下合并精简方案，或改存到具体主题文件（给 topic_slug）。{diff_preview}"
                         )
                     else:
                         msg = (
                             f"全局记忆 {exc.slug} 已满（当前 {exc.current_lines}/{exc.max_lines} 行，"
                             f"写入后需 {exc.required_lines} 行），为避免静默丢弃或覆盖旧记忆，本次未写入。"
-                            f"建议：1）改存到具体主题文件（scope='topic' 并指定 topic_slug）；"
+                            f"建议：1）改存到具体主题文件（给 topic_slug）；"
                             f"2）或确认以下合并精简方案后再重试。{diff_preview}"
                         )
                 else:
@@ -264,7 +281,7 @@ class RememberTool:
             except PinnedRegionProtectedError:
                 return fail(
                     f"记忆文件 {slug} 的区域标记不完整，为保护原有内容本次未写入。"
-                    f"请先检查并修复文件中的 user_pinned / auto_dreamed 标记，或改存到新的主题文件。"
+                    f"请他检查这个文件里的区域标记，或改存到新的主题（给 topic_slug）。"
                 )
 
             if not plan.changed and cur is not None:
@@ -325,15 +342,16 @@ class RememberTool:
 class SearchArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(min_length=1, max_length=200)
+    query: str = Field(min_length=1, max_length=200, description="要找的事里的关键词，几个词用空格隔开")
     since: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$",
                               description="从这天起（含），YYYY-MM-DD，按他的时区")
     until: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$",
                               description="到这天为止（含），YYYY-MM-DD")
     page: Literal["this", "any"] = Field(default="any", description="this：只看当前这一页的")
-    kinds: list[Literal["episode", "decision", "open_question", "preference", "about_me"]] | None = (
-        None)
-    k: int = Field(default=5, ge=1, le=SEARCH_K_MAX)
+    kinds: list[Literal["episode", "decision", "open_question", "preference", "about_me"]] | None = Field(
+        default=None, description="只找哪几类：episode=以前的问答，decision=定下的事，open_question=没解决的问题，"
+                                  "preference=偏好，about_me=他的情况；省略=都找")
+    k: int = Field(default=5, ge=1, le=SEARCH_K_MAX, description="最多返回几条")
 
 
 class SearchMemoryTool:
@@ -395,7 +413,7 @@ class ReadArgs(BaseModel):
     @model_validator(mode="after")
     def _one(self) -> "ReadArgs":
         if (self.memory_id is None) == (self.session_id is None or self.message_id is None):
-            raise ValueError("给 memory_id，或者 session_id 加 message_id")
+            raise ValueError("给 memory_id（search_memory 的结果里有），或者 session_id 加 message_id")
         return self
 
 

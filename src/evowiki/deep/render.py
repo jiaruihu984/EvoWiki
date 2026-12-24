@@ -815,7 +815,9 @@ def check_block_with_browser(browser: Any, block_id: str, block: EvoUIBlock, ima
                 if r["fallback"]:
                     failed.setdefault(i, f"{width}px: 把 {to} 设上之后渲染出错（显示了 fallback）")
                 elif not r["changed"]:
-                    failed.setdefault(i, f"{width}px: 把 {to} 设上之后，块里的文字和图都没有变化")
+                    failed.setdefault(i, f"{width}px: 把 {to} 设上之后，块里的文字和图都没有变化"
+                                      + ("：这时显示的和还没操作时一样，反馈要等读者选了才出现（外面再套一层 if，cond 判断不是初始值）"
+                                         if not frm and re.search(r'"kind": "(choice|input|select)"', json.dumps(block.body)) else ""))
                 elif width == BLANK_WIDTH:             # another branch or an extreme value shows other labels
                     drawing += page.evaluate(_SVG_PROBLEMS_JS)
             if st["rendered"] and probes and width == BLOCK_WIDTHS[-1]:

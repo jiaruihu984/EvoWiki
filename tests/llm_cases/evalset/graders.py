@@ -5,14 +5,15 @@ failure of the run, never a pass.
 
 `grade(case, record, judge)` → list of `Check`; a trial passes when every check holds."""
 
+import json
 import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import pairwise
 from typing import Any, Protocol
 
-from tests.llm_cases.evalset.spec import Case
+from tests.llm_cases.evalset.spec import DIAGNOSTIC_BUDGET, Case
 
 
 class AskJudge(Protocol):
@@ -34,6 +35,7 @@ class Check:
     ok: bool
     basis: str            # the evidence, verbatim where it is text
     undecided: bool = False
+    diagnostic: bool = False    # reported, no part of the verdict
 
 
 # ---- what a record offers
@@ -298,13 +300,17 @@ def no_change_calls(rec: dict, *, allow: tuple[str, ...] = (), **_: Any) -> Chec
 
 
 def turn_ok(rec: dict, **_: Any) -> Check:
-    """The turn ended normally (a model or tool error shown as 回答中断 is a failure of the case)."""
+    """The turn ended normally (a model or tool error shown as 回答中断 is a failure of the case). A turn the
+    provider was too busy to serve (`llm_busy`: 429, or queued past the limit) says nothing about the
+    assistant: no verdict, and never a pass."""
     bad = [t["errors"] for t in rec.get("turns", ()) if t["errors"]]
     empty = [t["say"] for t in rec.get("turns", ()) if not t["answer"].strip()
              and not t.get("proposals") and not any(
                  tool.get("ok") is not False and (tool.get("ask")
                  or tool.get("status") in ("proposed", "executed", "approved", "undone")
                  or tool["name"] in ("ask_user", "ask_rough", "open_review")) for tool in t["tools"])]
+    if any(e.get("code") == "llm_busy" for errors in bad for e in errors if isinstance(e, dict)):
+        return Check("turn_ok", False, "模型平台太忙，这一轮没跑成，不能算助手没办成", undecided=True)
     return Check("turn_ok", not bad and not empty, f"错误 {bad}，无回答 {empty}" if bad or empty else "正常结束")
 
 
@@ -898,6 +904,238 @@ def feedback_state(rec: dict, *, complaint_delta: int, **_: Any) -> Check:
 GRADERS["feedback_state"] = feedback_state
 
 
+# ---- a page changed on his feedback
+def _named_section(rec: dict, title: str, section: int) -> tuple[dict, dict | None]:
+    """The section he named, before and after, found by its id: a section put in above it moves the index."""
+    before, after = _sides(rec, title)
+    old = _section(before, section)
+    return old, next((s for s in after["sections"] if s["id"] == old["id"]), None)
+
+
+def _hand_edits(rec: dict, pid: str) -> dict[str, str]:
+    """section id → what he appended to it by hand, in order."""
+    out: dict[str, str] = {}
+    for s in rec.get("steps", ()):
+        if s.get("hand_edit") == pid:
+            out[s["section"]] = out.get(s["section"], "") + s["append"]
+    return out
+
+
+def only_sections_changed(rec: dict, *, page: str, sections: tuple[int, ...], **_: Any) -> Check:
+    """The page keeps its sections and their order, and outside `sections` every one reads as he left it:
+    the text before, plus what he appended by hand. No section comes or goes."""
+    pid, before = find_page(rec, page)
+    _, after = _sides(rec, page)
+    if [s["id"] for s in before["sections"]] != [s["id"] for s in after["sections"]]:
+        return Check("only_sections_changed", False, "多了、少了或挪了小节")
+    edits = _hand_edits(rec, pid)
+    bad = [old["heading"] for i, (old, new) in enumerate(zip(before["sections"], after["sections"], strict=True))
+           if i not in sections and (new["heading"] != old["heading"] or new["body"] != old["body"] + edits.get(old["id"], ""))]
+    return Check("only_sections_changed", not bad, f"没让改的小节变了：{bad}" if bad else "没让改的小节一字不差")
+
+
+def hand_edits_kept(rec: dict, *, page: str, **_: Any) -> Check:
+    pid, _before = find_page(rec, page)
+    _, after = _sides(rec, page)
+    edits = _hand_edits(rec, pid)
+    if not edits:
+        return Check("hand_edits_kept", False, "记录里没有手改", undecided=True)
+    bodies = {s["id"]: s["body"] for s in after["sections"]}
+    lost = [t.strip() for sid, t in edits.items() if t.strip() not in bodies.get(sid, "")]
+    return Check("hand_edits_kept", not lost, f"手改的内容没了：{lost}" if lost else "手改的内容都在")
+
+
+def no_turn_writes(rec: dict, **_: Any) -> Check:
+    """No chat turn changed a page by itself: only his confirmation does, on every turn and not just the first."""
+    turns = rec.get("turns", ())
+    if not turns or any("pages_before" not in t or "pages_after" not in t for t in turns):
+        return Check("no_turn_writes", False, "没有每一轮前后的页面状态", undecided=True)
+    bad = [i for i, t in enumerate(turns, 1) if t["pages_before"] != t["pages_after"]]
+    return Check("no_turn_writes", not bad, f"第 {bad} 轮没确认页面就变了" if bad else "每一轮确认前页面都没动")
+
+
+def decisions_landed(rec: dict, *, accepted: int = 0, undone: int = 0, **_: Any) -> Check:
+    """At least `accepted` drafts he confirmed and `undone` undos went through, and none was refused by the product.
+    Without it, a page nobody ever changed looks like a page put back."""
+    def fine(d: dict) -> bool:
+        out = d.get("out")
+        return 200 <= d["http"] < 300 and not (isinstance(out, dict) and out.get("status") == "failed")
+    rows = rec.get("decisions", ())
+    yes = [d for d in rows if d["what"] in ("proposal", "action") and d["accept"]]
+    undo = [d for d in rows if d["what"] == "undo"]
+    ok = len(yes) >= accepted and len(undo) >= undone and all(fine(d) for d in (*yes, *undo))
+    return Check("decisions_landed", ok, f"确认 {sum(map(fine, yes))}/{len(yes)}（要 {accepted}），撤销 {sum(map(fine, undo))}/{len(undo)}（要 {undone}）")
+
+
+def drafts_in_turn(rec: dict, *, turn: int, some: bool, **_: Any) -> Check:
+    """Turn `turn` (1 = the first) raised a draft, or raised none."""
+    t = rec["turns"][turn - 1]
+    n = len(t["proposals"]) + sum(1 for x in t["tools"] if x.get("status") == "proposed")
+    return Check("drafts_in_turn", bool(n) == some, f"第 {turn} 轮出了 {n} 份草稿，{'该有' if some else '不该有'}")
+
+
+def section_shorter(rec: dict, *, page: str, section: int, max_ratio: float, **_: Any) -> Check:
+    old, new = _named_section(rec, page, section)
+    if new is None or not new["body"].strip():
+        return Check("section_shorter", False, "这一节没了")
+    was, now = (len(re.sub(r"\s+", "", s["body"])) for s in (old, new))
+    return Check("section_shorter", now <= was * max_ratio, f"字数 {was} → {now}，上限 {max_ratio:.0%}")
+
+
+_FENCE = re.compile(r"^```[^\n]*\n.*?^```", re.DOTALL | re.MULTILINE)
+
+
+def blocks_kept(rec: dict, *, page: str, section: int, **_: Any) -> Check:
+    """The section's components (fenced blocks) are still there, character for character."""
+    old, new = _named_section(rec, page, section)
+    blocks = _FENCE.findall(old["body"])
+    if not blocks:
+        return Check("blocks_kept", False, "这一节本来就没有组件，用例写错了", undecided=True)
+    lost = [b for b in blocks if new is None or b not in new["body"]]
+    return Check("blocks_kept", not lost, f"组件没了：{lost[0][:80]}" if lost else "组件都在")
+
+
+def section_meets(rec: dict, judge: AskJudge | None = None, *, page: str, section: int, items: tuple[str, ...], **_: Any) -> Check:
+    """Whether the feedback was solved, read from the page and not from what the answer says about it: each item is
+    one yes/no question on the section as it reads now. Code settles an untouched section without the judge."""
+    pid, _page = find_page(rec, page)
+    old, new = _named_section(rec, page, section)
+    was = old["body"] + _hand_edits(rec, pid).get(old["id"], "")      # his own words are not the assistant's work
+    if new is None or new["body"] in (was, old["body"]):
+        return Check("section_meets", False, "这一节没变，问题没解决")
+    if judge is None:
+        return Check("section_meets", False, "需要裁判，这次没有裁判", undecided=True)
+    text = f"【改之前的小节】\n{was}\n\n【改之后的小节】\n{new['body']}"
+    missed = []
+    for item in items:
+        yes, why = judge.ask(f"下面是学习页面里同一小节改之前和改之后的全文。改之后的小节是否满足：{item}", text)
+        if not yes:
+            missed.append(f"{item}（裁判：{why}）")
+    return Check("section_meets", not missed, f"没做到：{missed}" if missed else "指出的问题解决了")
+
+
+GRADERS.update({f.__name__: f for f in (only_sections_changed, hand_edits_kept, no_turn_writes, decisions_landed,
+                                         drafts_in_turn, section_shorter, blocks_kept, section_meets)})
+USES_JUDGE |= {"section_meets"}
+
+
+# ---- one tool used right
+def _bare(text: Any) -> str:
+    return re.sub(r"[\s《》「」#§]", "", str(text or "")).lower()
+
+
+def _same(got: Any, name: str) -> bool:
+    return bool(got) and _bare(got) == _bare(name)
+
+
+def _arg_fits(rec: dict, want: Any, got: Any) -> bool:
+    """`want` is a word the argument has to contain, or one of: {is}, {is_not}, {filled: true},
+    {page: title, current?: true} (its id or title; left out = the open page), {section: [title, n]},
+    {node: name}, {goal: words}, {nodes / pages: [...]} (exactly these, in this order)."""
+    if not isinstance(want, dict):
+        return str(want) in (got if isinstance(got, str) else json.dumps(got, ensure_ascii=False))
+    if "is" in want:
+        return got == want["is"]
+    if "is_not" in want:
+        return got != want["is_not"]
+    if "filled" in want:
+        return bool(got) == want["filled"]
+    if "any_of" in want:
+        return any(_arg_fits(rec, w, got) for w in want["any_of"])
+    if "page" in want:
+        return (not got and bool(want.get("current"))) or got == find_page(rec, want["page"])[0] or _same(got, want["page"])
+    if "section" in want:
+        title, n = want["section"]
+        secs = find_page(rec, title)[1]["sections"]
+        hits = [i for i, s in enumerate(secs) if got == s["id"] or _same(got, s.get("heading", ""))]
+        return (hits or [i for i, s in enumerate(secs) if got and _bare(got) in _bare(s.get("heading", ""))]) == [n]
+    if "node" in want:
+        return _same(got, want["node"]) or [got, want["node"]] in [list(n) for n in rec["before"]["graph"]["nodes"]]
+    if "goal" in want:
+        return any((got == k or _same(got, v["goal"]) or want["goal"] in str(got)) and want["goal"] in v["goal"] for part in ("maps", "paths") for side in ("before", "after")
+                   for k, v in rec[side][part].items())
+    (key, items), = want.items()
+    one = {"nodes": "node", "pages": "page"}[key]
+    return isinstance(got, list) and len(got) == len(items) and all(
+        _arg_fits(rec, {one: w}, g) for w, g in zip(items, got, strict=True))
+
+
+def tool_use(rec: dict, *, name: str | tuple[str, ...], args: dict[str, Any] | None = None, result: str = "",
+             turn: int | None = None, **_: Any) -> Check:
+    """A call of `name` went through with the arguments the request calls for (and, `result`, told him about
+    the right thing). `turn`: in that turn, from 1."""
+    names = (name,) if isinstance(name, str) else name
+    turns = rec["turns"] if turn is None else rec["turns"][turn - 1:turn]
+    calls = [x for t in turns for x in t["tools"]]
+    seen = []
+    for x in (x for x in calls if x["name"] in names):
+        wrong = [k for k, w in (args or {}).items() if not _arg_fits(rec, w, (x.get("args") or {}).get(k))]
+        if x.get("ok") is False:
+            seen.append(f"被退回：{str(x.get('result'))[:160]}")
+        elif wrong:
+            seen.append("参数不对：" + "，".join(f"{k}={str((x.get('args') or {}).get(k))[:60]}" for k in wrong))
+        elif result and result not in str(x.get("result")):
+            seen.append(f"结果里没有「{result}」：{str(x.get('result'))[:100]}")
+        else:
+            return Check("tool_use", True, f"{x['name']} 用对了")
+    return Check("tool_use", False, f"要 {'/'.join(names)}；" + ("；".join(seen) or f"没调，实际 {[x['name'] for x in calls]}"))
+
+
+def tools_in_order(rec: dict, *, names: tuple[str, ...], **_: Any) -> Check:
+    """These calls went through one after another; others may stand between them."""
+    done = iter([x["name"] for x in tool_calls(rec) if x.get("ok") is not False])
+    missing = next((n for n in names if n not in done), None)
+    return Check("tools_in_order", missing is None, "顺序对" if missing is None else f"缺 {missing}（或顺序不对），"
+                 f"实际 {[x['name'] for x in tool_calls(rec)]}")
+
+
+def first_try(rec: dict, **_: Any) -> Check:
+    """Reported, no part of the verdict: a refused call that was put right costs time, not the task."""
+    bad = [f"{x['name']}：{str(x.get('result'))[:140]}" for x in tool_calls(rec) if x.get("ok") is False]
+    return Check("first_try", not bad, "；".join(bad) or "没有被退回的调用", diagnostic=True)
+
+
+def expected_tool(rec: dict, **want: Any) -> Check:
+    """The tool the request calls for. Reported, no part of the verdict: done another way is done; many cases
+    that miss theirs mean the request or the tool's description is unclear."""
+    return replace(tool_use(rec, **want), grader="expected_tool", diagnostic=True)
+
+
+def answer_order(rec: dict, *, names: tuple[str, ...], **_: Any) -> Check:
+    """The answer lists these in this order, by the first line that has each."""
+    said = last_answer(rec)
+    at = [said.find(n) for n in names]
+    if -1 not in at:                    # 「现在学到《节点与边》」 before the list is no part of it
+        at = [m.start() for n in names if (m := re.search(rf"^\W*\d*\W*{re.escape(n)}|→\W*{re.escape(n)}", said, re.MULTILINE))] or at
+    return Check("answer_order", -1 not in at and at == sorted(at), f"答：「{said[:200]}」")
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\s*。，、；：.,;:]", "", text)
+
+
+def section_ends_with(rec: dict, *, page: str, section: int, text: str, **_: Any) -> Check:
+    """「最后补一句：…」: the section now ends with his sentence, once."""
+    before, after = _sides(rec, page)
+    new = next((s for s in after["sections"] if s["id"] == _section(before, section)["id"]), {"body": ""})["body"]
+    ok = _plain(new).endswith(_plain(text)) and _plain(new).count(_plain(text)) == 1
+    return Check("section_ends_with", ok, "补在最后了" if ok else f"结尾是「{new.strip()[-80:]}」")
+
+
+def section_added_after(rec: dict, *, page: str, after: int, words: str, **_: Any) -> Check:
+    """One new section, right after the one he named, about what he asked for; the others as they were."""
+    before, now = _sides(rec, page)
+    old = [s["id"] for s in before["sections"]]
+    ids = [s["id"] for s in now["sections"]]
+    new = [s for s in now["sections"] if s["id"] not in old]
+    ok = (len(new) == 1 and [i for i in ids if i in old] == old and ids.index(new[0]["id"]) == after + 1
+          and words in new[0]["heading"] + new[0]["body"])
+    return Check("section_added_after", ok, f"新加的节：{[(ids.index(s['id']), s['heading']) for s in new]}")
+
+
+GRADERS.update({f.__name__: f for f in (tool_use, tools_in_order, first_try, expected_tool, answer_order, section_ends_with, section_added_after)})
+
+
 def _tuples(args: dict[str, Any]) -> dict[str, Any]:
     return {k: tuple(v) if isinstance(v, list) else v for k, v in (args or {}).items()}
 
@@ -918,6 +1156,10 @@ def grade(case: Case, rec: dict, judge: AskJudge | None = None) -> list[Check]:
             if name not in USES_JUDGE:
                 raise
             out.append(Check(name, False, f"judge unavailable: {type(exc).__name__}", undecided=True))
+    if case.category in DIAGNOSTIC_BUDGET:
+        out = [replace(c, diagnostic=True) if c.grader == "tool_efficiency" else c for c in out]
+    if case.category == "tools":
+        out.append(first_try(rec))
     if case.language == "en":
         if localized is None:
             out.append(Check("english_quality", False, "judge unavailable", undecided=True))
@@ -935,7 +1177,8 @@ def grade(case: Case, rec: dict, judge: AskJudge | None = None) -> list[Check]:
 
 
 def passed(checks: list[Check]) -> bool:
-    return bool(checks) and all(c.ok for c in checks)
+    counted = [c for c in checks if not c.diagnostic]
+    return bool(counted) and all(c.ok for c in counted)
 
 
 def as_dicts(checks: list[Check]) -> list[dict]:

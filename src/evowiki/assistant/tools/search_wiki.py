@@ -21,7 +21,7 @@ from evowiki.goals.page_reader import PageStore, WikiPage
 
 DESCRIPTION = ("在用户自己的 Wiki 页面里找相关内容。用户问「我之前学过的…」、"
                "或回答前想先看他的 Wiki 里怎么讲时用。返回编号片段和出处（页面段），"
-               "要看全文再用 read_page。最多 8 条，结果最多 4000 字。")
+               "要看全文再用 read_page。它只搜页面正文：知识图谱里一个点的上级、子点、前置，用 read_graph（先 read_ref edit-wiki/graph），不要从正文猜。最多 8 条，结果最多 4000 字。")
 
 _LATIN = re.compile(r"[a-z0-9]+")
 _HAN = re.compile(r"[\u4e00-\u9fff]+")
@@ -63,7 +63,7 @@ def snippet(query: str, text: str, limit: int = SNIPPET_CHARS) -> str:
 class Args(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(min_length=1, max_length=200)
+    query: str = Field(min_length=1, max_length=200, description="要找的词，几个词用空格隔开，如「磨豆机 粗细」")
     limit: int = Field(default=5, ge=1, le=8, description="最多返回几条，1–8")
 
 

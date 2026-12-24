@@ -611,6 +611,21 @@ def _clip(text: str, offset: int = 0, size: int = CLIP) -> str:
     return part + (f"\n（还有 {rest} 字，用 offset={offset + len(part)} 接着读）" if rest > 0 else "")
 
 
+def _clipped(text: str, size: int) -> str:
+    return text if len(text) <= size else text[:size] + "…"
+
+
+def _whose(value: Any) -> str:
+    """Which rules of a rule list may be changed: `source: rsi` was read as the learner's own."""
+    if not isinstance(value, list) or not all(isinstance(x, dict) and "rule_id" in x for x in value):
+        return ""
+    his = [x["rule_id"] for x in value if x.get("source") == "user"]
+    ours = [x["rule_id"] for x in value if x.get("source") != "user"]
+    said = ([f"{'、'.join(ours)} 是以前自动加的，可以改或停用"] if ours else []) + (
+        [f"{'、'.join(his)} 是学习者自己写的，不能动"] if his else [])
+    return f"（{'；'.join(said)}）" if said else ""
+
+
 def _dump(v: Any) -> str:
     return json.dumps(v, ensure_ascii=False, default=str)
 
@@ -698,6 +713,7 @@ class ImproverRun:
         self.patch_offered = self._patch_offered()
         self.forge_calls = 0                     # forge_tool calls (FORGE_PER_ROUND)
         self.forge_cost = 0.0                    # what the forge's builds cost (USD)
+        self.saw_settings = False                # the settings that differ from the default were shown
         self.built: dict[str, str] = {}          # forged tool name -> this run's built candidate
         self.forged_args: dict[str, tuple[str, ...]] = {}   # deep forged tool -> its arguments
         self.forged_docs: dict[str, str] = {}    # H2 key -> the registry's description
@@ -961,8 +977,10 @@ class ImproverRun:
             src = d.sources.get(name, "默认") if cur is not None else "默认"
             now = "（未设，用默认）" if cur is None else _dump(cur)
             dflt = "（没有固定值）" if default is None else _dump(default)
-            return f"- {name}｜{doc}｜来源 {src}｜现在：{now}｜默认：{dflt}{shape}"
+            return f"- {name}｜{doc}｜来源 {src}｜现在：{now}{_whose(cur)}｜默认：{dflt}{shape}"
 
+        self.saw_settings = True
+        lines += self._changed_rows()
         # static keys by dim; right after a dim's block, its rows built on the fly (forged H3
         # opt-ins under H3, component keys under H8)
         extra = {"H3": lambda: self._forged_rows("H3", row),
@@ -1002,12 +1020,13 @@ class ImproverRun:
             texts = assistant_tool_texts()
             brief = only_assistant and a.tool is None
             if brief:
-                lines.append("（参数的说明没列出来：read_pack 给 dim=H2 和 tool=工具名 就能看这个工具的全部说明）")
+                lines.append("（没改过的参数说明没列出来：read_pack 给 dim=H2 和 tool=工具名 就能看这个工具的全部说明）")
             for tool, targs in TOOLS["assistant"].items():
                 if a.tool not in (None, tool):
                     continue
                 for name in (h2_key("assistant", tool),
-                             *(h2_key("assistant", tool, x) for x in (() if brief else targs))):
+                             *(h2_key("assistant", tool, x) for x in targs
+                               if not brief or h2_key("assistant", tool, x) in d.base_pack.values)):
                     what = "助手的工具说明" if name.count(".") == 2 else "助手的参数说明"
                     lines.append(row(name, what, texts.get(name, "（没有说明）")))
         if a.dim in (None, "H7") and not only_assistant:
@@ -1022,6 +1041,23 @@ class ImproverRun:
         if len(lines) == 1:
             lines.append(f"{a.dim}：现在没有你能改的设置。")
         return _clip("\n".join(lines), a.offset, PACK_CLIP)
+
+    def _changed_rows(self) -> list[str]:
+        """Every changeable setting that is not at its default, whatever part is being read: a cause in a part he did
+        not ask for would otherwise stay unseen."""
+        d, out = self.deps, []
+        only_assistant = bool(self.cases.problem) and all(c.kind == "assistant" for c in self.cases.problem)
+        texts = {**({} if only_assistant else deep_tool_texts()), **assistant_tool_texts()}
+        static = {k.name for k in KEYS if _editable(k)}
+        for name, value in d.base_pack.values.items():
+            default = d.defaults.get(name, texts.get(name))
+            if (name not in static and name not in texts) or value == default:
+                continue
+            if only_assistant and name.split(".")[1] != "assistant":
+                continue
+            was = "（没有固定值）" if default is None else _clipped(_dump(default), 80)
+            out.append(f"- {name}｜现在：{_clipped(_dump(value), 200)}{_whose(value)}｜默认：{was}")
+        return [f"和默认不一样的设置（{len(out)} 项，不管这次看的是哪一类；全文用 dim 看）：", *out, "这次要看的设置："] if out else []
 
     def _forged_rows(self, dim: Literal["H3", "H12"], row: Callable[..., str]) -> list[str]:
         """The opt-in or the record (H12.tool) keys of the deep forged tools `_forged` lists
@@ -1456,6 +1492,10 @@ class ImproverRun:
     def compose(self, args: dict) -> str:
         a = _ComposeArgs.model_validate(args)
         cites = self._cited(a.citations)
+        if a.decision == "none" and not self.saw_settings and (changed := self._changed_rows()):
+            self.saw_settings = True           # once: he may still leave everything as it is
+            raise _ToolError("还没看过现在的设置就决定不改。" + "\n".join(changed[:-1])
+                             + "\n看看学习者说的问题是不是其中哪一项造成的：是就改那一项，都不是再交 none。")
         given = bool(a.ops or a.spec_ops)
         if self.deps.evals is not None:
             if a.decision == "merge" and given:
@@ -1470,11 +1510,14 @@ class ImproverRun:
                 raise _ToolError("选 none 时不要给改动")
             chosen = None
         elif a.decision in ("a", "b"):
-            if given:
-                raise _ToolError("选 a 或 b 时不要再给改动；要改动后再用，就选 merge")
-            cand = self.candidates.get("general" if a.decision == "a" else "specific")
+            kind = "general" if a.decision == "a" else "specific"
+            cand = self.candidates.get(kind)
             if cand is None:
-                raise _ToolError(f"还没有{'通用' if a.decision == 'a' else '针对性'}候选")
+                raise _ToolError(f"还没有{'通用' if a.decision == 'a' else '针对性'}候选，先用 propose 提出来")
+            # the candidate's own change said again is that choice; another change is not
+            if given and self._diff(kind, a.ops, a.spec_ops) != cand.diff:
+                raise _ToolError(f"选 {a.decision} 就是照用已经提出的候选，这里给的改动和它不一样。照用候选就把 ops、spec_ops 写成 []；"
+                                 "要用这里的改动就选 merge")
             chosen = cand.diff
         elif given:
             chosen = self._diff("composed", a.ops, a.spec_ops)

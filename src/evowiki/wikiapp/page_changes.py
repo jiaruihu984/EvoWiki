@@ -61,13 +61,14 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
     source_ids: set[str] = set()
     parents: dict[str, str] | None = None
     moved_nodes: set[str] = set()
+    done = start              # every event up to here is in `pages`
     # From zero, every extant page is already covered by its creation event.
     ignored = NON_NOTE_EVENTS if start else NON_NOTE_EVENTS | {"graph_saved"}
     # Do not fetch historic page bodies. Stream the projections so even a long offline interval
     # needs at most one extra distinct ID to decide that the vault must do a full pass.
     with conn.cursor(name="note_changes") as cur:
         cur.execute("""
-            select type, case type
+            select seq, type, case type
                 when 'usage_added' then payload #> '{record,text}'
                 when 'page_saved' then payload #> '{record,page_id}'
                 when 'pages_trashed' then payload->'page_ids'
@@ -81,6 +82,8 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
             """, (uid, start, seq, [SOURCE_RENAMED, SOURCE_DELETED], list(ignored)))
         for row in cur:
             typ, ids = row["type"], row["ids"]
+            had = len(pages)
+            before = set(pages) if typ not in ("usage_added", "graph_saved") else pages
             if typ == "usage_added":
                 source_ids.add(ids)
             elif typ == "graph_saved":
@@ -100,8 +103,14 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
             else:
                 pages.add(ids)
             if len(pages) > PAGE_LIMIT:
+                # A vault that has its notes takes the changes in batches: this one ends before the event
+                # that is too much, the next poll goes on from there. (From zero, the vault does a full pass.)
+                if start:
+                    pages, seq = (before, done) if had else (pages, row["seq"])
                 break
+            done = row["seq"]
 
+    named = set(pages)
     if source_ids and len(pages) <= PAGE_LIMIT:
         rows = fetch_all(conn, """
             select pid from (
@@ -125,5 +134,6 @@ def page_changes(conn: psycopg.Connection, uid: str, since: int) -> PageChangesO
             ) p where node = any(%s) limit %s
             """, (uid, seq, list(moved_nodes), PAGE_LIMIT + 1))
         pages.update(row["pid"] for row in rows)
-    return PageChangesOut(seq=seq, pages=sorted(pages)[:PAGE_LIMIT],
+    # the pages with an event of their own first: a full pass must still learn of the new ones
+    return PageChangesOut(seq=seq, pages=[*sorted(named), *sorted(pages - named)][:PAGE_LIMIT],
                           truncated=since > seq or len(pages) > PAGE_LIMIT)

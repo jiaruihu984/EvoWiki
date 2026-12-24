@@ -241,7 +241,7 @@ def test_find_then_place_an_image_into_the_draft():
     got = t["find_image"].run({"query": "human heart anatomy", "purpose": "看清四个腔室"}, ctx)
     assert got.error is None and "[img1] Heart diagram" in got.content and "[img2] Heart photo" in got.content
     assert "CC BY-SA 3.0" in got.content and "Wapcaplet" in got.content
-    assert t["find_image"].spec.parallel and t["find_image"].spec.effect == "network"
+    assert t["find_image"].spec.effect == "network"
 
     bad = t["place_image"].run({"candidate": "img9", "image_id": "heart", "section_id": "s1", "alt": "心脏"}, ctx)
     assert bad.error is not None and "find_image" in bad.content

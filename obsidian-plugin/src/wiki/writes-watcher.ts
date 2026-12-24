@@ -361,11 +361,11 @@ export class WritesWatcher extends WritesClock {
       // session: the pages that had a note are kept with the cursor, so a restart does not bring a deleted note back.
       const had = feed.hadNote?.();
       const fresh = new Set<string>();
-      if (!full) for (const id of batch.pages) if (!known.has(id) && !this.everKnown.has(id) && had?.has(id) !== true) fresh.add(id);
+      if (since !== undefined) for (const id of batch.pages) if (!known.has(id) && !this.everKnown.has(id) && had?.has(id) !== true) fresh.add(id);
       for (const id of known) this.everKnown.add(id);
       feed.noteSeen?.(known);
       for (const id of feed.dirty) if (!known.has(id)) feed.dirty.delete(id);
-      const ids = full ? known : new Set([...batch.pages, ...feed.dirty]);
+      const ids = full ? new Set([...known, ...fresh]) : new Set([...batch.pages, ...feed.dirty]);
       let ok = true;
       for (const id of ids) {
         if (!active()) return;

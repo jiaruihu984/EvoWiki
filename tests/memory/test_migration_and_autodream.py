@@ -358,7 +358,7 @@ def test_f08_remember_skill_documents_tool_division_of_responsibility():
     rem = next(s for s in library().skills if s.key == "remember")
     assert "remember" in rem.tools
     body = rem.rules
-    assert "MEMORY.md" in body
-    assert "topics/<slug>.md" in body
-    assert "`remember`" in body
-    assert "user_pinned" in body
+    # where a memory goes, said by the argument that decides it (no file names: no tool takes one)
+    assert "不给 `topic_slug`" in body and "给 `topic_slug`" in body
+    assert "`remember`" in body and "`read_memory`" in body
+    assert not any(w in body for w in ("MEMORY.md", "topics/", "user_pinned"))

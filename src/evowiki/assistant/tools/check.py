@@ -24,7 +24,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from evowiki.agent.tool_helpers import fail, run_guarded, spec
+from evowiki.agent.tool_helpers import fail, parse_args, run_guarded, spec
 from evowiki.agent.tools import Pause, Reply, ToolContext, ToolResult
 from evowiki.assistant.tools.items import ItemArg, ItemRefused, checked_item
 from evowiki.goals.contracts import CheckItem, split_cell
@@ -110,6 +110,12 @@ Option = Annotated[str, Field(min_length=1, max_length=60)]
 
 
 class QuizCheck(ItemArg):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_cell(cls, data: Any) -> Any:
+        """The cell is the pick's, never the model's: one written here anyway is left aside."""
+        return {k: v for k, v in data.items() if k != "cell"} if isinstance(data, dict) else data
+
     misconceptions: tuple[str, ...] = Field(default=(), description=(
         "每个错误选项对应的错误想法，简短写明（约 80 字以内）；正确选项留空，未知可留空"))
     presupposes: list[str] = Field(default_factory=list, max_length=20,
@@ -143,7 +149,7 @@ class SelfCheck(BaseModel):
 class AskCheckArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    pick_id: str = Field(min_length=3, max_length=240, description="工具结果里「下一题」给的 pick_id")
+    pick_id: str | None = Field(default=None, max_length=240, description="省略=现在要问的这一题；有几个目标都在摸底时才写，照工具结果里「下一题」给的抄")
     quiz: QuizCheck | None = Field(default=None, description="小测时：你写的单选题")
     self_report: SelfCheck | None = Field(default=None, description="自评时：你写的问题")
 
@@ -167,6 +173,7 @@ class CheckPayload(BaseModel):
     draft_id: str | None = None
     block_id: str | None = None
     block_name: str | None = None
+    pick_id: str | None = None          # what was asked: his answer is recorded on this pick only
 
 
 def block_of(snap: Any, pick: CheckPick) -> tuple[str, str] | None:
@@ -229,6 +236,16 @@ class AskCheckTool:
 
     def _pick(self, a: AskCheckArgs, ctx: ToolContext) -> CheckPick:
         snap = self._repo.load(ctx.user_id)
+        if a.pick_id is None:
+            st = snap.state
+            picks = {d.goal: p for did, d in st.drafts.items()
+                     if did not in st.closed_drafts and (p := open_pick(snap, did)) is not None}
+            if not picks:
+                raise ValueError(f"{NO_PICK}：没有要问的题")
+            if len(picks) > 1:           # never a guess at which goal's: the tool result named it
+                raise ValueError("有几个目标都在摸底，要用 pick_id 说明问哪一题：" + "；".join(
+                    f"「{g}」{p.pick_id}" for g, p in picks.items()))
+            return next(iter(picks.values()))
         draft_id = _draft_of(a.pick_id)
         pick = open_pick(snap, draft_id)
         if pick is None or pick.pick_id != a.pick_id:
@@ -249,7 +266,7 @@ class AskCheckTool:
         block = block_of(snap, pick)
         payload = CheckPayload(question=q.stem, options=options, draft_id=_draft_of(pick.pick_id),
                                block_id=block[0] if block else None,
-                               block_name=block[1] if block else None)
+                               block_name=block[1] if block else None, pick_id=pick.pick_id)
         return ToolResult(content="已经把题给他了，正在等他选。", summary=q.stem[:200],
                           pause=Pause.of(PAUSE_KIND, payload))
 
@@ -263,7 +280,9 @@ class AskCheckTool:
 
     def resume(self, args: dict[str, Any], ctx: ToolContext, pause: Pause,
                reply: Reply) -> ToolResult:
-        a = AskCheckArgs.model_validate(args)
+        a = parse_args(AskCheckArgs, args)
+        if (asked := CheckPayload.model_validate(pause.payload).pick_id) is not None:
+            a = a.model_copy(update={"pick_id": asked})
         try:
             pick = self._pick(a, ctx)
             q = self._question(a, pick)

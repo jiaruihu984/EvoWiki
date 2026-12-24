@@ -6,7 +6,9 @@ from pathlib import Path
 from tests.llm_cases.evalset import spec, trace
 
 
-def verdict(record, checks):
+def verdict(record, checks, *, diagnostics=False):
+    if not diagnostics:
+        checks = [c for c in checks if not c.get("diagnostic")]
     if record.get("harness_error") or not checks or any(c.get("undecided") for c in checks):
         return "undecided"
     return "passed" if all(c["ok"] for c in checks) else "failed"
@@ -29,7 +31,7 @@ def trial_metrics(bundle: dict) -> dict:
         "case": bundle["case_id"], "trial": bundle["trial"], "category": bundle["category"],
         "outcome": verdict(record, checks),
         "task_outcome": verdict(record, task_checks),
-        "budget_outcome": verdict(record, budget_checks) if budget_checks else None,
+        "budget_outcome": verdict(record, budget_checks, diagnostics=True) if budget_checks else None,
         "failed_checks": [c["grader"] for c in checks if not c["ok"]],
         "user_turns": len(turns) if turns is not None else None,
         "assistant_model_rounds": (sum(c["purpose"] == "assistant.turn" for c in calls)

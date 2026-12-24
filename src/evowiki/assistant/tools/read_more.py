@@ -12,9 +12,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from evowiki.agent.refs import Named, find
 from evowiki.agent.tool_helpers import clip, fail, run_guarded, spec
 from evowiki.agent.tools import Source, ToolContext, ToolResult
-from evowiki.assistant.contracts import PRACTICE_ROUTE
+from evowiki.assistant.tools import names
 from evowiki.goals.guardrails import ASPECT_ZH, BAND_WORD
 from evowiki.sources.exam_store import exam_counts, frequent_nodes
 from evowiki.wikiapp.graph_out import evidence_lines
@@ -75,7 +76,7 @@ def _page_state(rec, page_id) -> str:
 # ---- read_path / read_goals ----
 
 class ReadPathArgs(_A):
-    path_id: str | None = Field(default=None, description="省略=只有一条路径时读它，否则列出所有路径")
+    path_id: str | None = Field(default=None, description="哪条学习路径（名字）；省略=只有一条时读它，否则列出所有路径")
 
 
 def read_path(a: ReadPathArgs, ctx: ToolContext, d: ReadDeps) -> ToolResult:
@@ -91,9 +92,8 @@ def read_path(a: ReadPathArgs, ctx: ToolContext, d: ReadDeps) -> ToolResult:
                 return ToolResult(content="还没有学习路径。")
             return ToolResult(content="学习路径（用 path_id 再读某一条）：\n" + "\n".join(
                 f"- {c.path_id}「{c.goal}」{c.done}/{c.pages} 页学完" for c in cards))
-    rec = state.paths.get(pid)
-    if rec is None:
-        return fail(f"没有这条学习路径：{pid}")
+    pid = names.path_id(state, pid)
+    rec = state.paths[pid]
     lines = [f"路径 {pid}「{rec.path.goal}」，按现在的顺序："]
     for n, it in enumerate(path_items(state, rec, snap.k, now), 1):
         pg = state.pages.get(it.page_id) if it.page_id else None
@@ -155,7 +155,7 @@ def read_goals(a: BaseModel, ctx: ToolContext, d: ReadDeps) -> ToolResult:
 # ---- read_graph ----
 
 class ReadGraphArgs(_A):
-    node: str = Field(min_length=1, description="点的 id 或名字（名字可以是片段，会列出匹配的）")
+    node: str = Field(min_length=1, description="点的名字（可以只写一部分，会列出匹配的）")
 
 
 def read_graph(a: ReadGraphArgs, ctx: ToolContext, d: ReadDeps) -> ToolResult:
@@ -165,7 +165,10 @@ def read_graph(a: ReadGraphArgs, ctx: ToolContext, d: ReadDeps) -> ToolResult:
     if node is None:
         hits = [n for n in graph.nodes if a.node.casefold() in n.name.casefold()]
         if not hits:
+            find(a.node, [Named(n.id, (n.name,)) for n in graph.nodes], "知识点")     # refused with the near names
             return fail(f"图谱里没有叫「{a.node}」的点")
+        same = [n for n in hits if n.name.casefold() == a.node.strip().casefold()]
+        hits = same if len(same) == 1 else hits             # the whole name is that point, not a search
         if len(hits) > 1:
             return ToolResult(content="有几个点匹配（用 id 再读）：\n" + "\n".join(
                 f"- {n.id}「{n.name}」" for n in hits[:20]))
@@ -216,8 +219,9 @@ REVIEW_COUNTS = "只有他在复习卡上的提交才记入复习；聊天里答
 
 
 class OpenReviewArgs(_A):
-    this_page: bool = Field(default=False, description="「考考我这页」：考当前打开的这一页的卡，不管到没到期")
-    page: str | None = Field(default=None, description="「考考我某一页」：那一页的 id；都不给=今天到期的卡")
+    this_page: bool = Field(default=False, description="只有他明说考这一页（「考考我这页」）才写 true：考当前打开的这一页的卡，不管到没到期。"
+                            "他说开始复习、做到期的复习，就算开着页面也不写，page 也不写")
+    page: str | None = Field(default=None, description="「考考我某一页」：那一页的标题；都不给=全部今天到期的卡")
 
 
 def _round_text(out) -> str:
@@ -261,8 +265,7 @@ def open_review(a: OpenReviewArgs, ctx: ToolContext, d: ReadDeps) -> ToolResult:
         return fail("现在没有打开的页面：问他考哪一页，或者不给 this_page 开今天到期的卡")
     if page is not None:
         snap = d.repo.load(ctx.user_id)
-        if page not in snap.state.pages or page in snap.state.trashed_pages:
-            return fail(f"没有这个页面：{page}")
+        page = names.page_id(snap.state, page, None)
         out = review_page(d.repo, ctx.user_id, page, now=d.clock(), timezone=d.tz(ctx.user_id),
                           exam_concepts=d.exam_concepts(ctx.user_id))
         if (why := _page_short(snap, page, len(out.items))) is not None:
@@ -383,14 +386,24 @@ def today_plan(a: BaseModel, ctx: ToolContext, d: ReadDeps) -> ToolResult:
 # ---- why / read_activity / read_usage (Bot + usage tables) ----
 
 class WhyArgs(_A):
-    suggestion_id: str | None = Field(default=None, description="Bot 的某张卡（任务卡）的 id")
-    trigger_id: str | None = Field(default=None, description="Bot 的某次触发的 id")
+    suggestion_id: str | None = Field(default=None, description="Bot 的某张卡（任务卡）的 id，不知道就省略")
+    trigger_id: str | None = Field(default=None, description="Bot 的某次动作的 id；两个都省略=列出最近几件，再按 id 查")
+
+
+WHY_LISTED = 5
 
 
 def why(a: WhyArgs, ctx: ToolContext, d: ReadDeps) -> ToolResult:
     if d.pool is None:
         return fail("现在查不了 Bot 的记录")
+    from evowiki.bot.why import recent
     from evowiki.bot.why import why as bot_why
+    if a.suggestion_id is None and a.trigger_id is None:
+        rows = [r for r in recent(d.pool, ctx.user_id, now=d.clock()) if r.trigger_id][:WHY_LISTED]
+        if not rows:
+            return ToolResult(content="Bot 最近没有提过卡，也没有做过什么。")
+        return ToolResult(content="Bot 最近做的事（要看其中一件的来龙去脉，用 trigger_id 再查）：\n" + "\n".join(
+            f"- {r.title}：{r.reason}（trigger_id={r.trigger_id}）" for r in rows))
     try:
         out = bot_why(d.pool, ctx.user_id, suggestion_id=a.suggestion_id, trigger_id=a.trigger_id)
     except (ValueError, LookupError) as e:
@@ -406,7 +419,7 @@ def why(a: WhyArgs, ctx: ToolContext, d: ReadDeps) -> ToolResult:
 
 
 class ActivityArgs(_A):
-    days: int = Field(default=7, ge=1, le=90)
+    days: int = Field(default=7, ge=1, le=90, description="看最近几天")
 
 
 def read_activity(a: ActivityArgs, ctx: ToolContext, d: ReadDeps) -> ToolResult:
@@ -447,8 +460,13 @@ def read_usage(a: BaseModel, ctx: ToolContext, d: ReadDeps) -> ToolResult:
         for label, since in (("今天", day_start(now, tz)), ("本月", month_start(now, tz))):
             groups = spend_by_group(conn, ctx.user_id, since)
             total = sum(g.cost_usd for g in groups.values())
+            unpriced = sum(g.unpriced_calls for g in groups.values())
             parts = "，".join(f"{k} ${g.cost_usd:.4f}" for k, g in groups.items() if g.cost_usd)
-            lines.append(f"{label}：${total:.4f}" + (f"（{parts}）" if parts else ""))
+            if unpriced and not total:
+                lines.append(f"{label}：有 {unpriced} 次调用没有价格，花了多少不知道")
+                continue
+            lines.append(f"{label}：${total:.4f}" + (f"（{parts}）" if parts else "")
+                         + (f"，另有 {unpriced} 次调用没有价格，没算进去" if unpriced else ""))
         s = get_settings(conn, ctx.user_id)
     lim = [f"{n}上限 ${v:.2f}" for n, v in (("每日", s.daily_limit_usd), ("每月", s.monthly_limit_usd))
            if v is not None]
@@ -459,27 +477,26 @@ def build_read_tools(deps: ReadDeps) -> list[Any]:
     t = lambda *x: _Tool(deps, *x)
     return [
         t("read_path", "读某个目标的学习路径：每一行的 key、标题、状态（读过 / 写好 / 还没写）、"
-          "你加的、已跳过。改路径之前先读它，行 key 要用在 reorder_path / postpone / split_page 里。",
+          "你加的、已跳过。他问学到哪了、路径上有什么时用。改路径不用先读它，直接写页面标题。",
           ReadPathArgs, read_path),
-        t("read_goals", "列出用户的学习目标和进度（path_id、大目标 goal_id、分块顺序与条件、未完成摸底的 draft_id、已学页数和下一页）。",
+        t("read_goals", "他问有哪些目标、学到哪了，或你要弄清他说的是哪个目标时用：列出学习目标和进度（分块顺序与条件、未完成的摸底、已学页数和下一页）。只问今天学什么用 today_plan；看一条路径的每一页用 read_path。",
           ReadReviewsArgs, read_goals),
-        t("read_graph", "读知识图谱里一个点：定义、上级、子点、前置（带一句话）、掌握档位、证据。"
-          "改图谱之前先读它。", ReadGraphArgs, read_graph),
-        t("read_reviews", "今天到期的复习卡和其余所有复习卡（card_id、哪一页哪一段、问题）。改或删卡之前先读。",
+        t("read_graph", "读知识图谱里一个点：定义、上级、子点、前置（带一句话）、掌握得怎么样、证据。"
+          "他问一个点跟别的点什么关系、或 split_node / edit_relation 之前要看现有关系时用。只问他掌握得怎么样用 read_k。", ReadGraphArgs, read_graph),
+        t("read_reviews", "今天到期的复习卡和其余所有复习卡（card_id、哪一页哪一段、问题）。他问有哪些卡，或分不清他说的是哪张时用。他要开始复习用 open_review。",
           ReadReviewsArgs, read_reviews),
-        t("open_review", "他要现在复习（「帮我复习」「开始复习」）时用。" + PRACTICE_ROUTE +
-          "他在卡上一张张交，题目不写在回答里。「考考我这页」给 this_page，「考考我某一页」给 page，这一页的卡不管到没到期都出。"
-          "开始复习也会恢复「今日复习」卡的提醒。", OpenReviewArgs, open_review),
+        t("open_review", "他要现在复习或做题时用（「帮我复习」「考考我」「刷题」）：在「今天」栏出交互练习卡，他在卡上一张张交，题目不写在回答里。"
+          "这一页还没有练习卡就先调 make_cards。「考考我这页」给 this_page，「考考我某一页」给 page，这一页的卡不管到没到期都出。"
+          "他只想在聊天里口头讨论时不用。开始复习也会恢复「今日复习」卡的提醒。", OpenReviewArgs, open_review),
         t("read_review_digest", "「这周学得怎么样」「最近有什么进步」：这一周（或今天）哪些点进步了、"
           "哪些退步了、哪些快忘了、复习了几次。只读，不改任何东西。", DigestArgs, read_review_digest),
         t("today_plan", "「我今天该学什么」：把今天的任务卡、到期复习、各路径的下一页排成一份清单；"
           "「为什么没提醒我复习」也看这里。",
           TodayPlanArgs, today_plan),
-        t("why", "查 Bot 为什么提了某张卡 / 做了某件事（给 suggestion_id 或 trigger_id）。", WhyArgs, why),
+        t("why", "他问 Bot 为什么提醒他、为什么做了某件事时用；不知道是哪一件就不给参数，会列出最近几件。只想看最近做了什么用 read_activity。", WhyArgs, why),
         t("read_activity", "仅列 Bot 最近的动作及各动作费用、用户点过的「少提醒」；不含助手等其他用量，不能回答本月总花费或预算，也不能替代失败的 read_usage。", ActivityArgs,
           read_activity),
-        t("read_usage", "查询今天或本月的总用量（美元）和预算上限，这是总用量的唯一来源。"
-          "只有对应日期的金额和预算状态清楚可读时才报告这些值。"
-          "若返回失败、空值或金额不可读，说明当前查不到；不要通过 read_activity 或其他工具估算。",
+        t("read_usage", "查今天和本月 EvoWiki 一共花了多少钱（美元）和预算上限，总花费只看这里。"
+          "结果里说有没有价格的调用时，照实告诉他金额不全。查不到就说现在查不到，不用 read_activity 或其他工具估算。",
           UsageArgs, read_usage),
     ]

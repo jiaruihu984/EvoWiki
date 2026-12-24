@@ -44,7 +44,7 @@ def trial_score(case: Case, rec: dict, judge) -> Score:
                  explanation="; ".join(f"{c.grader}: {c.basis}" for c in checks if not c.ok),
                  metadata={"category": case.category, "kind": case.kind, "trial": rec["trial"],
                            "checks": graders.as_dicts(checks), "user": rec["user"],
-                           "undecided": any(c.undecided for c in checks)})
+                           "undecided": any(c.undecided and not c.diagnostic for c in checks)})
 
 
 @scorer(metrics=[accuracy()])

@@ -54,9 +54,9 @@ def ctx():
     return ToolContext(user_id="u1", session_id="sess1", page_id="p1")
 
 
-def test_specs_are_parallel_reads(reader):
+def test_specs_are_reads(reader):
     for t in (ListSourcesTool(reader), ReadSourceTool(reader), SearchSourceTool(reader)):
-        assert t.spec.effect == "read" and t.spec.parallel
+        assert t.spec.effect == "read"
         assert t.spec.parameters["type"] == "object"
 
 
@@ -202,10 +202,10 @@ def test_read_offset_past_end_is_error(reader, ctx):
 
 @pytest.mark.parametrize("args, needle", [
     ({"source_id": "s1"}, "要给节或页码"),
-    ({"source_id": "nope", "section_id": "a"}, "找不到资料"),
-    ({"source_id": "s9", "section_id": "x"}, "找不到资料"),           # another user's id
-    ({"source_id": "sd", "section_id": "g"}, "找不到资料"),           # deleted source
-    ({"source_id": "s1", "section_id": "zz"}, "没有节"),
+    ({"source_id": "nope", "section_id": "a"}, "没有这个资料"),
+    ({"source_id": "s9", "section_id": "x"}, "没有这个资料"),           # another user's id
+    ({"source_id": "sd", "section_id": "g"}, "没有这个资料"),           # deleted source
+    ({"source_id": "s1", "section_id": "zz"}, "没有这个节"),
     ({"source_id": "s1", "page_from": 30, "page_to": 31}, "没有"),
     ({"source_id": "s1", "page_from": 5, "page_to": 2}, "页码"),
 ])
@@ -270,7 +270,7 @@ def test_search_source_page_and_injection_text(reader, ctx):
 def test_search_source_other_users_id_and_unknown(reader, ctx):
     for sid in ("s9", "nope", "sd"):
         r = SearchSourceTool(reader).run({"query": "内容", "source_id": sid}, ctx)
-        assert r.error and "找不到资料" in r.content
+        assert r.error and "没有这个资料" in r.content
 
 
 def test_search_source_no_hits_is_not_an_error(reader, ctx):

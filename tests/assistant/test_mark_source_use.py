@@ -71,7 +71,7 @@ def test_a_foreign_or_unknown_source_is_refused_and_nothing_is_written(env):
     for sid in ("theirs", "nope"):
         res = env.run(source_id=sid, use="learn")
         assert res.error is not None and res.action is None
-        assert f"没有这份资料：{sid}" in res.content
+        assert f"没有这个资料：{sid}" in res.content
     assert env.ledger.list("u1") == [] and recorded(env.pool, "theirs", user="u2") == ["ask"]
     assert env.runs.started == []
 

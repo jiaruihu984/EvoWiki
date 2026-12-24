@@ -160,10 +160,10 @@ def test_c11_turn_rules_and_tail_notes_include_compact_signatures_for_preloaded_
         tool_lookup=lookup,
     )
     assert "call_tool(name, arguments)" in rendered
-    assert "pause_goal(goal_id*: string, paused*: boolean)" in rendered
-    assert "read_usage(month?: string)" in rendered
-    assert "read_graph(node?: string)" in rendered
-    assert "split_page(page_id*: string)" in rendered
+    assert "- pause_goal：" in rendered and "  - goal_id（必填，文字）" in rendered
+    assert "- read_usage：" in rendered and "  - month（文字）" in rendered
+    assert "- read_graph：" in rendered and "  - node（文字）" in rendered
+    assert "- split_page：" in rendered and "  - page_id（必填，文字）" in rendered
 
     # Also verify via TurnSkills.tail_notes() directly
     act = Activation(
@@ -186,10 +186,10 @@ def test_c11_turn_rules_and_tail_notes_include_compact_signatures_for_preloaded_
     )
     sk.bind([pause, usage, graph, split, *sk.tools()])
     notes = sk.tail_notes()
-    assert "pause_goal(goal_id*: string, paused*: boolean)" in notes
-    assert "read_usage(month?: string)" in notes
-    assert "read_graph(node?: string)" in notes
-    assert "split_page(page_id*: string)" in notes
+    assert "- pause_goal：" in notes and "  - goal_id（必填，文字）" in notes
+    assert "- read_usage：" in notes
+    assert "- read_graph：" in notes
+    assert "- split_page：" in notes
 
 
 def test_c11_preloaded_skill_allows_direct_call_tool_on_turn_1_without_load_skill(tmp_path):
@@ -240,7 +240,7 @@ def test_c11_preloaded_skill_allows_direct_call_tool_on_turn_1_without_load_skil
     assert events[-1].type == "done"
     # Turn 1 user message carried compact signature for preloaded `sources` tool `mark_source_use`
     first_user_text = prov.chat_calls[0].messages[-1].text
-    assert "mark_source_use(source_id*: string, use*: string)" in first_user_text
+    assert "- mark_source_use：" in first_user_text and "  - source_id（必填，文字）" in first_user_text
     # Direct call_tool succeeded on Turn 1 without any load_skill call or rejection!
     assert mark.calls == [{"source_id": "a", "use": "exam"}]
     tool_logs = [e.payload for e in store.entries(INFO.session_id) if e.type == "tool"]
@@ -585,7 +585,7 @@ def test_c13_static_top_level_tools_strictly_21_and_undo_is_cold():
     assert len(sk_undoable.request_names()) == 21
     assert "undo" not in sk_undoable.request_names()
     assert sk_undoable.allowed("undo") is True
-    assert "undo(action_id?: string)" in sk_undoable.tail_notes()
+    assert "- undo：撤销操作\n  - action_id（文字）" in sk_undoable.tail_notes()
 
 
 @pytest.mark.parametrize("meta_name", [CALL_TOOL, LOAD_SKILL, READ_REF])

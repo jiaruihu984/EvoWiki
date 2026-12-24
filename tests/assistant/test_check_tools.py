@@ -177,3 +177,14 @@ def test_a_zero_base_goal_asks_nothing():
     blocks = tuple(b.model_copy(update={"diagnose": False}) for b in BLOCKS)
     res = make(env, blocks)
     assert not res.open and open_pick(repo.load("u1")) is None
+
+
+def test_the_question_goes_to_the_open_pick_and_his_answer_stays_on_it(goal):
+    repo, s, ids, _did = goal
+    ask = tools(repo, s, ids)
+    pick = open_pick(repo.load("u1"))
+    r = ask.run({"quiz": {**quiz(), "cell": "x.y"}}, CTX)         # the cell is the pick's: a stray one is dropped
+    assert r.pause is not None and r.pause.payload["pick_id"] == pick.pick_id
+    assert "答对了" in ask.resume({"quiz": quiz()}, CTX, r.pause, Reply(text="1")).content
+    late = ask.resume({"quiz": quiz()}, CTX, r.pause, Reply(text="1"))       # the open pick is another one now
+    assert open_pick(repo.load("u1")).pick_id != pick.pick_id and "答对了" not in late.content

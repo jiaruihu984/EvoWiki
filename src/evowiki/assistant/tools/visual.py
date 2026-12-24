@@ -256,8 +256,8 @@ class ShowVisualArgs(BaseModel):
     question: str = Field(default="", max_length=200, description="这张图帮学习者看懂什么问题")
     fallback: str = Field(default="", max_length=MAX_FALLBACK_CHARS, description="无法交互时的文字回退说明")
     markup: str = Field(min_length=1, max_length=20000, description="图的标记源码，写法见 interact/evoui")
-    page_id: str | None = Field(default=None, max_length=200, description="建议插入的目标页面 id（可选）")
-    section_id: str | None = Field(default=None, max_length=200, description="建议插入的目标段落 id（可选）")
+    page_id: str | None = Field(default=None, max_length=200, description="建议插到哪一页（页面 id）；省略=他现在打开的页")
+    section_id: str | None = Field(default=None, max_length=200, description="建议插到哪一段后面（read_page 大纲里的段 id）；省略=不指定")
 
 
 _INTERACTIVE_OR_VISUAL_KINDS = frozenset({
@@ -293,7 +293,9 @@ class ShowVisualTool:
         self.spec = spec(
             "show_visual",
             "在聊天中直接展示一张可操作的 EvoUI 互动图示预览卡片（不会改动任何 Wiki 页面）。"
-            "用户可在聊天里直接操作，并可手动点击「插入当前页面」将它加入页面。",
+            "用户可在聊天里直接操作，并可手动点击「插入当前页面」将它加入页面。"
+            "他要在聊天里动手看一个过程或关系时用。先用 read_ref 读 interact/evoui 的写法。"
+            "他要把图画进某一节用 illustrate_section，一句话或一个公式能说清的直接回答。",
             ShowVisualArgs,
             "read",
             "read",

@@ -14,9 +14,9 @@ from evowiki.goals.text import ANSWER_MAX, CUE_MAX
 from evowiki.llm.chat import ImagePart
 
 ToolEffect = Literal["read", "network", "propose"]
-"""Permission by side effect (§9.1 point 3): read runs automatically; network runs automatically
-and is shown to the user; propose never changes anything — it creates a `Proposal` the user
-accepts or rejects."""
+"""How a call shows in the chat: read / network as a row, propose as its own card. What a tool may
+change is `ToolTier`, never this: `remember` and `record_evidence` show as a quiet row (read) and
+do write (tiers direct and observe)."""
 
 
 ToolCategory = Literal["read", "draft", "action"]
@@ -48,8 +48,6 @@ class ToolSpec(BaseModel):
     category: ToolCategory
     acts: bool = False                  # an action tool: its result may carry a ledger card
     #                                     (`ToolResult.action`); the turn gets ACTION_RULES
-    timeout_s: float | None = None      # declared for B1c, not enforced yet
-    parallel: bool = False              # declared for B3, not enforced yet
     # may ask the learner (`ToolResult.pause`, a `PausingTool`): the run ends on the question and
     # his next message resumes it (agent.loop `Resume`)
     pauses: bool = False
@@ -66,7 +64,9 @@ class ToolSpec(BaseModel):
                 data = {**data, "category": _CATEGORY_OF_EFFECT[effect]}
         if isinstance(data, dict) and data.get("tier") is None:
             effect = data.get("effect")
-            if effect in _TIER_OF_EFFECT:
+            if data.get("category") == "draft":        # writes the draft, whatever its row shows
+                data = {**data, "tier": "draft"}
+            elif effect in _TIER_OF_EFFECT:
                 data = {**data, "tier": _TIER_OF_EFFECT[effect]}
         return data
 

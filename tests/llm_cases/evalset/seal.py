@@ -22,7 +22,7 @@ def _chunks(text: str) -> tuple[str, list[str]]:
     """(the file's leading comments, one text per case). Comment and blank lines right above a case travel
     with it."""
     lines = text.splitlines(keepends=True)
-    starts = [i for i, ln in enumerate(lines) if ln.startswith("- id:")]
+    starts = [i for i, ln in enumerate(lines) if ln.startswith(("- id:", "- {id:"))]
     cut = []
     for k, i in enumerate(starts):
         j = i

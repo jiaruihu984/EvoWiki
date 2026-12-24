@@ -194,7 +194,7 @@ class OpenAICompatibleProvider:
             from openai import OpenAI
 
             env = os.environ if env is None else env
-            url_env = {"kimi": "MOONSHOT_BASE_URL", "glm": "ZAI_BASE_URL",
+            url_env = {"kimi": "MOONSHOT_BASE_URL", "glm": "ZAI_BASE_URL", "gemini": "GEMINI_BASE_URL",
                        "openai_compatible": "EVOWIKI_COMPATIBLE_BASE_URL"}.get(name)
             url = base_url or (env.get(url_env) if url_env else None) or BASE_URLS.get(name)
             if not url:

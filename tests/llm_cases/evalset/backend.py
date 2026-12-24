@@ -7,6 +7,9 @@ After Tool Failure (arXiv 2609.14758, table 1): two signalled (status:error), si
 ok, value unusable). Users without a file are untouched. What the model received is what the trace
 stores, so a trace shows the injected value.
 
+`{"type": "STUB", "replies": {tool: text}}` answers a tool without running it. With EVOWIKI_EVALSET_NO_WEB=1 the web
+tools (paid search, live pages) never run: a case that needs them carries a stub, any other gets an error.
+
   python -m tests.llm_cases.evalset.backend --port 8310"""
 
 import json
@@ -58,12 +61,19 @@ def _fault(user_id: str) -> dict | None:
 
 
 real_run_tool = agent_loop.run_tool
+WEB = ("web_search", "fetch_url")
 
 
 def run_tool(tool, args, ctx: ToolContext, error_max: int) -> ToolResult:
+    fault, name = _fault(ctx.user_id), tool.spec.name
+    if fault is not None and name in fault.get("replies", {}):
+        return ToolResult(content=fault["replies"][name])
+    if name in WEB and os.environ.get("EVOWIKI_EVALSET_NO_WEB") == "1":
+        return ToolResult(content="错误：现在不能联网", error="offline")
+    if name == "add_source" and (args or {}).get("url") and os.environ.get("EVOWIKI_EVALSET_NO_WEB") == "1":
+        return ToolResult(content="错误：无法打开该网址，请粘贴正文", error="offline")     # its own words for a page it cannot open
     result = real_run_tool(tool, args, ctx, error_max)
-    fault = _fault(ctx.user_id)
-    if fault is not None and tool.spec.name == fault["tool"]:
+    if fault is not None and "tool" in fault and tool.spec.name == fault["tool"]:
         return inject(fault["type"], result)
     return result
 
