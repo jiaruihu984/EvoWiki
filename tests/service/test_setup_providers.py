@@ -10,6 +10,7 @@
 import os
 from datetime import timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
@@ -33,6 +34,7 @@ def _insert_attempt(pool, provider: str, model: str, status: str, error_type: st
 
 
 def test_g23_probe_state_honesty_and_openai_compatible_roundtrip(services, monkeypatch, tmp_path):
+    pytest.importorskip("openai")
     for spec in PROVIDERS.values():
         monkeypatch.delenv(spec.key_env, raising=False)
         monkeypatch.delenv(spec.base_url_env, raising=False)

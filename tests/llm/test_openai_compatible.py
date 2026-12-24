@@ -201,6 +201,7 @@ def test_current_kimi_k3_native_effort_strict_output_and_cache_write_accounting(
 
 
 def test_sdk_constructor_uses_configured_endpoint_key_and_disables_retries(monkeypatch):
+    pytest.importorskip("openai")
     import openai
 
     kwargs = []

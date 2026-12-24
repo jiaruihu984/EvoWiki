@@ -3,7 +3,6 @@ import json
 
 import httpx
 import pytest
-from openai import OpenAI
 from pydantic import BaseModel
 
 from evowiki.llm.chat import ChatMessage, ChatRequest
@@ -13,6 +12,8 @@ from evowiki.llm.models import GatewayConfig, LLMRequest, ModelRef
 from evowiki.llm.providers.anthropic import AnthropicProvider
 from evowiki.llm.providers.deepseek import DeepSeekProvider
 from evowiki.llm.providers.openai_compatible import OpenAICompatibleProvider
+
+OpenAI = pytest.importorskip("openai").OpenAI
 
 
 class Answer(BaseModel):

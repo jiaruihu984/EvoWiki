@@ -74,6 +74,7 @@ def test_show_visual_is_cold_in_interact_skill_not_core():
 
 
 def test_show_visual_args_and_validation():
+    pytest.importorskip("playwright")
     with pytest.raises(ValidationError):
         ShowVisualArgs(title="图")
     with pytest.raises(ValidationError):
@@ -97,6 +98,7 @@ def test_show_visual_args_and_validation():
 
 
 def test_session_fold_restores_visual_cards_from_tool_log():
+    pytest.importorskip("playwright")
     now = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
     info = SessionInfo(session_id="ses_vis", user_id="u1", page_id="p1", note_concept_id=None, created_at=now)
     tool = ShowVisualTool()
@@ -140,6 +142,7 @@ def _pg_env(pool):
 
 
 def test_insert_visual_commits_asset_page_ledger_and_supports_undo(pool):
+    pytest.importorskip("playwright")
     repo, assets, ledger, _ids, pid = _pg_env(pool)
     snap0 = repo.load("u1")
     rec0 = snap0.state.pages[pid]
@@ -316,6 +319,7 @@ def test_show_visual_render_failure_and_unavailable_browser_return_static_fallba
 
 
 def test_insert_visual_binds_check_to_fingerprint_and_rejects_tampered_or_failed_block(pool):
+    pytest.importorskip("playwright")
     visual._VERIFIED_CHECKS.clear()
     repo, assets, ledger, _ids, pid = _pg_env(pool)
     rec0 = repo.load("u1").state.pages[pid]

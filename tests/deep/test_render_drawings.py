@@ -43,6 +43,7 @@ def test_a_node_with_its_own_text_passes(checker):  # noqa: F811
 
 
 def test_a_state_a_control_reaches_is_looked_at_too():
+    pytest.importorskip("playwright")
     from evowiki.deep.render import PlaywrightChecker
     b = EvoUIBlock.model_validate({
         "type": "evoui", "title": "t", "question": "q", "state": {"s": 0}, "derived": {}, "fallback": "f",
@@ -55,6 +56,7 @@ def test_a_state_a_control_reaches_is_looked_at_too():
 
 
 def test_what_a_nested_branch_drew_goes_when_the_outer_branch_switches():
+    pytest.importorskip("playwright")
     from playwright.sync_api import sync_playwright
     inner = {"kind": "if", "cond": "s == 0", "then": {"el": "text", "x": 1, "y": 9, "text": "内层"}, "else": None}
     loop = {"kind": "each", "in": "s == 2 ? [] : [1, 2]", "as": "a", "index": "b", "children": [inner]}
@@ -79,6 +81,7 @@ def test_what_a_nested_branch_drew_goes_when_the_outer_branch_switches():
 
 
 def test_a_label_beside_a_bar_does_not_break_inside_a_word():
+    pytest.importorskip("playwright")
     from playwright.sync_api import sync_playwright
     b = EvoUIBlock.model_validate({
         "type": "evoui", "title": "t", "question": "q", "state": {}, "derived": {}, "fallback": "f",
