@@ -59,7 +59,11 @@ def collect(conn: psycopg.Connection, user: str) -> dict[str, Any]:
     reads = _rows(conn, "select * from source_page_read where user_id=%s", (user,))
     sources = _rows(conn, "select source_id, title, status, kind, text_first, created_at from source "
                           "where user_id=%s", (user,))
-    return {"runs": runs, "llm_calls": calls, "llm_attempts": attempts, "usage": usage,
+    began = min((r["started_at"] for r in runs), default=None)
+    saves = _rows(conn, "select occurred_at, payload from wiki_event e where user_id=%s and type='page_saved' and (ingested_at >= %s "
+                        "or seq = (select max(seq) from wiki_event p where p.user_id=e.user_id and p.type='page_saved' and p.ingested_at < %s "
+                        "and p.payload->'record'->>'page_id' = e.payload->'record'->>'page_id')) order by seq", (user, began, began))
+    return {"runs": runs, "page_saves": saves, "llm_calls": calls, "llm_attempts": attempts, "usage": usage,
             "sessions": sessions, "entries": entries, "actions": actions, "source_page_reads": reads,
             "sources": sources}
 

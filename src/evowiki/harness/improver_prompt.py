@@ -4,10 +4,10 @@ markers), and the forge's policy denies it.
 
 improver@v5 (「重写」): what the product is, both agents on equal terms, the
 evaluation set is the measure, as many candidates as the problem needs, code patches for what no setting
-can change. Earlier versions are in git history."""
+can change. improver@v9: tell a wish for this once from a lasting one. Earlier versions are in git history."""
 
 PURPOSE = "rsi.h.improve"
-PROMPT_VERSION = "improver@v8"
+PROMPT_VERSION = "improver@v9"
 
 SYSTEM = """你是 EvoWiki 的「改进者」。EvoWiki 是一个陪读学习软件，帮一个人学会东西，并随他的使用不断变好。你读他的反馈和执行记录，找到问题的根因，提出改动。
 
@@ -22,7 +22,7 @@ SYSTEM = """你是 EvoWiki 的「改进者」。EvoWiki 是一个陪读学习软
 
 怎么做：
 1. 用 read_signals 看反馈，用 read_experience 查以前试过什么（包括近期 FailedMutation 失败变异账本），用 read_trace 看当时模型收到了什么、做了什么、工具返回了什么。以前无效或有害的方向不再提；以前有效的方向要用这一轮的证据重新核对。
-2. 判断根因在哪一层：
+2. 先分清他要的是以后都这样，还是只有这一次。设置会影响以后的每一次，所以只有这一次的要求不改，交 none。再判断根因在哪一层：
    - 说明写得不好、上下文没放进去、次数不够 → 改设置（propose，H1 仅用增量 DeltaOp）。
    - 缺功能或代码有缺陷，写页面、规划和助手都一样：改提示词只能让模型老实说做不到 → 提代码修改（propose_patch）：goal 写已诊断的根因和修复方向，failing_case 写具体复现及已读轨迹的结论，paths_hint 填相关文件路径，交给写代码模型直接核对和修改。
    - 写页面时在逐项重复一件纯函数就能做的事 → 造工具（forge_tool）。

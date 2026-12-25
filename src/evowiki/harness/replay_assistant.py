@@ -187,11 +187,24 @@ class AssistantReplayDeps:
 
 
 def source_ids(run_id: str) -> frozenset[str]:
-    """Canonical dependencies for a traced assistant turn; opaque run ids stay opaque."""
-    if not run_id.startswith("assistant:"):
-        return frozenset()
-    sid, sep, mid = run_id.removeprefix("assistant:").partition(":")
-    return frozenset({f"session:{sid}", f"turn:{sid}/{mid}"}) if sep else frozenset()
+    """Canonical dependencies for a traced assistant turn and for the runs it started, which name it in their id
+    (`assistant:<s>:<m>:hook:0`, `section-visual:assistant:turn:<s>:<m>:...`); opaque run ids stay opaque."""
+    for prefix in ("section-visual:assistant:turn:", "assistant:"):
+        if run_id.startswith(prefix):
+            sid, _, rest = run_id.removeprefix(prefix).partition(":")
+            mid = rest.split(":")[0]
+            return frozenset({f"session:{sid}", f"turn:{sid}/{mid}"}) if mid else frozenset()
+    return frozenset()
+
+
+def _asked_by(conn: Any, user_id: str, run_id: str) -> str:
+    """The id of the assistant turn that asked for this rewrite of a page (its action row keeps both), else the id."""
+    from evowiki.store.db import fetch_one
+
+    row = fetch_one(conn, "select substring(idempotency_key from 'assistant:turn:([^:]+:[^:]+):') as turn from agent_action "
+                          "where user_id=%s and content->>'run_id' <> '' and (content->>'run_id' = %s "
+                          "or starts_with(%s, (content->>'run_id') || ':')) limit 1", (user_id, run_id, run_id))
+    return f"assistant:{row['turn']}" if row and row["turn"] else run_id
 
 
 def trace_source_closure(conn: Any, user_id: str, run_id: str, inputs: Any = None) -> frozenset[str]:
@@ -199,9 +212,11 @@ def trace_source_closure(conn: Any, user_id: str, run_id: str, inputs: Any = Non
     from evowiki.harness.experience import dependency_closure, source_nodes
     from evowiki.store.db import fetch_all
 
-    nodes = {f'trace:{run_id}', *source_ids(run_id), *source_nodes(inputs)}
-    if run_id.startswith('assistant:'):
-        sid, _, mid = run_id.removeprefix('assistant:').partition(':')
+    nodes = {f'trace:{run_id}', *source_nodes(inputs)}
+    turn = source_ids(run_id) or source_ids(_asked_by(conn, user_id, run_id))
+    nodes |= turn
+    if named := next((n for n in turn if n.startswith('turn:')), ''):
+        sid, _, mid = named.removeprefix('turn:').partition('/')
         previous = fetch_all(conn, "select e.payload->>'message_id' as message_id "
             "from assistant_entry e join assistant_session s using(session_id) "
             "where s.user_id=%s and e.session_id=%s and e.type='user' and e.seq <= "

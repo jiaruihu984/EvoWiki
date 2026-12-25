@@ -211,7 +211,7 @@ def test_the_op_schema_takes_any_json_value():
 
 def test_the_prompt_is_v7_and_covers_all_agents_and_code(pool):
     p = improver_prompt
-    assert p.PROMPT_VERSION == "improver@v8" and p.PURPOSE == "rsi.h.improve"
+    assert p.PROMPT_VERSION == "improver@v9" and p.PURPOSE == "rsi.h.improve"
     for word in ("陪读助手", "写页面", "路径规划", "六角色", "propose_patch", "评测集", "某一条记忆", "只是数据"):
         assert word in p.SYSTEM, word
     for absent in ("deepseek", "anthropic", "claude", "sonnet", "opus", "H10"):
@@ -220,7 +220,7 @@ def test_the_prompt_is_v7_and_covers_all_agents_and_code(pool):
     imp = Improver(NONE)
     run_improver("u1", CASES, deps=deps(pool, imp))
     req = imp.requests[0]
-    assert req.system == p.SYSTEM and req.prompt_version == "improver@v8"
+    assert req.system == p.SYSTEM and req.prompt_version == "improver@v9"
     (pack_tool,) = [t for t in req.tools if t.name == "read_pack"]
     assert pack_tool.parameters["properties"]["dim"]["enum"] == [
         "H1", "H2", "H3", "H4", "H7", "H8", "H9", "H11", "H12"]

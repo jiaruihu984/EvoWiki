@@ -76,6 +76,7 @@ from evowiki.agent.loop import run_loop
 from evowiki.agent.spec import AgentSpec, LoopLimits, RequestState
 from evowiki.agent.tools import ToolCategory, ToolContext, ToolResult, ToolSpec
 from evowiki.agent.trace import NO_TRACE, NotReplayable, TraceSink, finish_failed
+from evowiki.assistant.attachments import IMAGE_TEXT_NOTE, TOC_NOTE
 from evowiki.contracts.harness_keys import (
     HOOK_MAX_TOOL_CALLS,
     HOOK_TEXT_MAX,
@@ -95,7 +96,7 @@ from evowiki.contracts.harness_pack import HarnessInvalid, HarnessPack, Value
 from evowiki.contracts.tool_names import RESERVED, TOOLS, is_builtin
 from evowiki.deep.library import ComponentLibrary
 from evowiki.forge.models import ForgeDisabled, ForgeMisconfigured, PatchRequest, ToolRequest
-from evowiki.harness import experience
+from evowiki.harness import experience, turn_history
 from evowiki.harness import judge as judge_mod
 from evowiki.harness.anchors import (
     IMPROVER_DIMS,
@@ -103,6 +104,7 @@ from evowiki.harness.anchors import (
     MAX_PROBES,
 )
 from evowiki.harness.cases import CaseSet
+from evowiki.harness.code_read import SourceView
 from evowiki.harness.diff import (
     KeyOp,
     PackDiff,
@@ -136,6 +138,7 @@ from evowiki.rules.authority import RuleAuthorityError
 from evowiki.rules.authority import check as authority_check
 from evowiki.rules.decisions import NO_DECISIONS, Decisions
 from evowiki.store import trace as store_trace
+from evowiki.store.db import fetch_all
 from evowiki.store.harness_rsi_ledger import HarnessRsiStore
 from evowiki.teach.contracts import (
     CHIP_LABEL,
@@ -164,6 +167,11 @@ ANSWER_CLIP = 800               # the end of a traced turn: what the learner saw
 SAID_CLIP = 600
 MAX_EVALS = 5                   # evaluation runs of one improver run (the reference counts): each is minutes of real turns
 EVAL_ANSWER_CLIP = 300
+ARGS_CLIP = 250                 # one line of a trace: a call's arguments, what came back
+RESULT_CLIP = 400
+MAX_CODE_READS = 6              # searches and reads of the program's source in one run
+EXPIRED = "内容已按保留期限清理，只剩这一步做了什么"
+MATERIAL_GONE = "（这份资料已经删掉，内容不能看）"
 FAILED_PATCH = frozenset({"gate_failed", "rejected", "rolled_back"})
 
 Kind = Literal["general", "specific"]
@@ -246,6 +254,8 @@ class ImproverDeps:
     components: Mapping[str, "ComponentInfo"] = field(default_factory=dict)
     # code patches (harness 3b): offered only with hooks and the forge's patch switch on
     patch: "PatchHooks | None" = None
+    # the source `search_code` / `read_code` show, offered with `patch`
+    code: SourceView = field(default_factory=SourceView)
     # forged tools (harness 3b): `forge_tool` offered only with hooks and the forge's tool
     # switch on; `forge_binding()` gives the gateway + account the forge's calls go through (the
     # round: its recording gateway on the forge tier); None = `gateway` / `account`
@@ -326,10 +336,24 @@ class _SpecOpIn(_Args):
     value: int | None = None               # set_param only
 
 
+class _SignalsArgs(_Args):
+    offset: int = Field(default=0, ge=0)
+
+
 class _TraceArgs(_Args):
     run_id: str = Field(min_length=1, max_length=200)
-    seq: int | None = Field(default=None, ge=1)
+    seq: int | None = Field(default=None, ge=0)
     offset: int = Field(default=0, ge=0)
+
+
+class _SearchCodeArgs(_Args):
+    words: str = Field(min_length=2, max_length=200)
+    under: str = Field(default="", max_length=200)
+
+
+class _ReadCodeArgs(_Args):
+    path: str = Field(min_length=1, max_length=200)
+    line: int = Field(default=1, ge=1)
 
 
 PackDim = Literal["H1", "H2", "H3", "H4", "H7", "H8", "H9", "H11", "H12"]
@@ -555,7 +579,7 @@ def deep_tool_texts() -> dict[str, str]:
     empty = TeachingSpec(version=1, items=())
     tools = (ReadKTool(None, {}), ReadPageTool(None), dt.ReadSpecTool(empty),  # type: ignore[arg-type]
              dt.WriteSectionTool(None), dt.PlaceComponentTool(None),  # type: ignore[arg-type]
-             read_ref_tool(),
+             read_ref_tool(), dt.FindImageTool(None), dt.PlaceImageTool(None), dt.DrawVisualTool(None),  # type: ignore[arg-type]
              dt.WriteBlockTool(None), dt.RenderCheckTool(None, None),  # type: ignore[arg-type]
              dt.FinishTool(None, "", None, {}))  # type: ignore[arg-type]
     out: dict[str, str] = {}
@@ -570,10 +594,20 @@ def deep_tool_texts() -> dict[str, str]:
 @functools.cache
 def assistant_tool_texts() -> dict[str, str]:
     """The default H2 texts of the assistant's built-in tools, by H2 key (the texts an assistant
-    replay rebuilds from: `replay_assistant.builtin_specs`)."""
+    replay rebuilds from: `replay_assistant.builtin_specs`), and of the ones a turn has only with a sandbox, a
+    memory or a repo. As there, the classes take their deps and are never run."""
+    from evowiki.assistant.tools import memory
+    from evowiki.assistant.tools.check import AskCheckTool
+    from evowiki.assistant.tools.evidence import RecordEvidenceTool
+    from evowiki.assistant.tools.rough import AskRoughTool, SkipDiagnosisTool
+    from evowiki.assistant.tools.run_python import RunPythonTool
     from evowiki.harness.replay_assistant import builtin_specs
+    none: Any = None
+    more = [RunPythonTool(none), memory.SearchMemoryTool(none), memory.ReadPastTurnTool(none), memory.ReadMemoryTool(none),
+            memory.RememberTool(none), RecordEvidenceTool(none, none, none),
+            *(tool(none, none, none, none) for tool in (AskCheckTool, AskRoughTool, SkipDiagnosisTool))]
     out: dict[str, str] = {}
-    for name, spec in builtin_specs().items():
+    for name, spec in {**{t.spec.name: t.spec for t in more}, **builtin_specs()}.items():
         out[h2_key("assistant", name)] = spec.description
         for arg, schema in (spec.parameters.get("properties") or {}).items():
             if schema.get("description"):
@@ -590,8 +624,61 @@ def _said(steps: Sequence[dict]) -> str:
     first = next((s for s in steps if s["kind"] == "model"), None)
     for m in reversed((first or {}).get("messages") or []):
         if m.get("role") == "user" and m.get("text"):
-            return m["text"].rsplit("他问：", 1)[-1].strip()[:SAID_CLIP]
+            return _clipped(m["text"].rsplit("他问：", 1)[-1].strip(), SAID_CLIP)
     return ""
+
+
+def _given(steps: Sequence[dict]) -> list[tuple[bool, dict]]:
+    """The materials the traced turn's model was given: (whether they came with this turn's message, the part as kept)."""
+    first = next((s for s in steps if s["kind"] == "model"), None) or {}
+    said = [m for m in first.get("messages") or [] if m.get("role") == "user"]
+    return [(m is said[-1], p) for m in said for p in m.get("parts") or [] if p.get("kind") in ("doc", "image")]
+
+
+def _materials(steps: Sequence[dict]) -> set[str]:
+    """Every material a run was given or read, by id."""
+    out = {str(p["source_id"]) for s in steps for m in s.get("messages") or [] for p in m.get("parts") or [] if p.get("source_id")}
+    return out | {str(s["args"]["source_id"]) for s in steps if (s.get("args") or {}).get("source_id")}
+
+
+def _without(steps: Sequence[dict], gone: set[str]) -> list[dict]:
+    """The steps without what they kept of a material that is no longer there: its opening words, its title, what a tool read
+    of it."""
+    if not gone:
+        return list(steps)
+    calls = {s["tool_call_id"] for s in steps if (s.get("args") or {}).get("source_id") in gone}
+
+    def part(p: dict) -> dict:
+        return {"kind": p["kind"], "source_id": p["source_id"], "text": MATERIAL_GONE} if p.get("source_id") in gone else p
+
+    def message(m: dict) -> dict:
+        if m.get("tool_call_id") in calls:
+            return {**m, "text": MATERIAL_GONE}
+        return {**m, "parts": [part(p) for p in m["parts"]]} if m.get("parts") else m
+
+    return [{**s, "messages": [message(m) for m in s["messages"]]} if s.get("messages")
+            else {**s, "result": {"content": MATERIAL_GONE}} if s.get("tool_call_id") in calls else s for s in steps]
+
+
+def _material_lines(steps: Sequence[dict], gone: set[str]) -> list[str]:
+    out = []
+    for now, p in _given(steps):
+        when = "随这一轮的消息" if now else "随更早的消息"
+        if p.get("source_id") in gone:
+            out.append(f"- {when}｜{MATERIAL_GONE}")
+        elif p["kind"] == "image":
+            page = f" 第 {p['page']} 页" if p.get("page") else ""
+            out.append(f"- {when}｜图片「{p.get('name') or ''}」{page}：模型看到了图（执行记录没留图，你看不到）")
+        else:
+            how = "只给了目录" if TOC_NOTE[:6] in p["text"] else "给了识别出的文字" if IMAGE_TEXT_NOTE[:6] in p["text"] else "给了全文"
+            out.append(f"- {when}｜「{p['title']}」：{how}；执行记录只留了开头：{_dump(p['text'])}")
+    return ["这一轮模型拿到的资料：", *out] if out else []
+
+
+def _exchange(steps: Sequence[dict]) -> tuple[str, str]:
+    """What the learner said in a traced turn and the answer it ended with."""
+    said = [(s.get("turn") or {}).get("text") for s in steps if s["kind"] == "model"]
+    return _said(steps), _clipped(next((t for t in reversed(said) if t), ""), EVAL_ANSWER_CLIP)
 
 
 def _offered(steps: Sequence[dict]) -> str:
@@ -612,7 +699,7 @@ def _clip(text: str, offset: int = 0, size: int = CLIP) -> str:
 
 
 def _clipped(text: str, size: int) -> str:
-    return text if len(text) <= size else text[:size] + "…"
+    return text if len(text) <= size else f"{text[:size]}…（共 {len(text)} 字）"
 
 
 def _whose(value: Any) -> str:
@@ -711,6 +798,7 @@ class ImproverRun:
         self.cmp_kinds: dict[str, tuple[str, str]] = {}  # cmp id -> the two kinds it compared
         self.patch: PatchProposal | None = None
         self.patch_offered = self._patch_offered()
+        self.code_reads = 0
         self.forge_calls = 0                     # forge_tool calls (FORGE_PER_ROUND)
         self.forge_cost = 0.0                    # what the forge's builds cost (USD)
         self.saw_settings = False                # the settings that differ from the default were shown
@@ -869,7 +957,7 @@ class ImproverRun:
 
     # --- tools ---
     def read_signals(self, args: dict) -> str:
-        _Args.model_validate(args)
+        a = _SignalsArgs.model_validate(args)
         lines = [f"这一轮的问题：{self.cases.finding or '（没有归到一类）'}", "反馈："]
         for s in self.deps.signals:
             chips = "、".join(CHIP_LABEL[c] for c in s.chips) or "无"
@@ -904,7 +992,7 @@ class ImproverRun:
         if self.cases.unusable:
             lines.append("用不上的反馈：")
             lines += [f"- {sid}：{why}" for sid, why in self.cases.unusable]
-        return _clip("\n".join(lines))
+        return _clip("\n".join(lines), a.offset)
 
     def _budget(self) -> str:
         left = max(0, MAX_PROBES - self.attempts)
@@ -915,7 +1003,7 @@ class ImproverRun:
         a = _TraceArgs.model_validate(args)
         with self.deps.pool.connection() as conn:
             run = store_trace.run(conn, a.run_id)
-            if run is None or run["user_id"] != self.user_id:
+            if run is None or run["user_id"] != self.user_id or run["agent"] in turn_history.HIDDEN_AGENTS:
                 raise _ToolError(f"没有这条执行记录：{a.run_id}")
             from evowiki.harness.replay_assistant import trace_source_closure
             nodes = trace_source_closure(conn, self.user_id, a.run_id, run.get('input'))
@@ -930,37 +1018,83 @@ class ImproverRun:
             if not dreaming.sources_visible(conn, self.user_id, sorted(nodes)):
                 raise _ToolError('这条执行记录的来源已不可用')
             steps = store_trace.steps(conn, a.run_id)
-            dreaming.register_consumption(conn, self.user_id, f'round:{self.deps.round_id}', sorted(nodes))
+            used, history = set(nodes), []
+            named = _materials(steps)
+            gone = named - {row["source_id"] for row in fetch_all(
+                conn, "select source_id from source where user_id=%s and source_id=any(%s) and deleted_at is null",
+                (self.user_id, sorted(named)))} if named else set()
+            steps = _without(steps, gone)
+
+            def readable(run_id: str) -> bool:
+                other = store_trace.run(conn, run_id)
+                its = experience.dependency_closure(conn, self.user_id, sorted(
+                    trace_source_closure(conn, self.user_id, run_id, other["input"] if other else None)))
+                if (boundary is not None and not boundary.allows(recorded_at(conn, self.user_id, 'agent_run', run_id), its)
+                        or not dreaming.sources_visible(conn, self.user_id, sorted(its))):
+                    return False
+                used.update(its)
+                return True
+
+            if a.seq is None:
+                history = turn_history.lines(conn, self.user_id, run, readable,
+                                             lambda i: _exchange(store_trace.steps(conn, i)),
+                                             boundary.cutoff if boundary is not None else None)
+            dreaming.register_consumption(conn, self.user_id, f'round:{self.deps.round_id}', sorted(used))
         self.traces.add(a.run_id)
+        if a.seq == 0:
+            return _clip(_dump(run["input"]), a.offset)
         if a.seq is not None:
             step = next((s for s in steps if s["seq"] == a.seq), None)
             if step is None:
                 raise _ToolError(f"这条记录没有第 {a.seq} 步（共 {len(steps)} 步）")
             return _clip(_dump({k: v for k, v in step.items() if k != "ts"}), a.offset)
         lines = [(f"trace:{a.run_id}｜{run['agent']}｜对象 {run['subject']}｜手册包版本 "
-                  f"{run['pack_version']}｜结束：{run['stop'] or run['error'] or '未结束'}"),
-                 f"输入：{_dump(run['input'])[:600]}"]
+                  f"{run['pack_version']}｜结束：{run['stop'] or '未结束'}"),
+                 *([f"出错：{run['error']}"] if run["error"] else []),
+                 f"输入（全文用 seq=0 读）：{_clipped(_dump(run['input']), 1000)}"]
         if run["agent"] == "assistant.turn":
             lines += [f"学习者这一轮说：{_said(steps)}",
                       f"这一轮模型能调的工具（说明文字是 H2.assistant.<工具名>，read_pack 能看）：{_offered(steps)}"]
-        lines.append("步骤（用 seq 读某一步的完整内容）：")
+        lines += [*_material_lines(steps, gone), *history, "步骤（用 seq 读某一步的完整内容）："]
         for s in steps:
             if s["kind"] == "model":
                 t = s.get("turn") or {}
                 names = "、".join(c["name"] for c in t.get("tool_calls") or []) or "无"
-                lines.append(f"#{s['seq']} 模型（{s['purpose']}）：调用 {names}；"
-                             f"{(t.get('text') or s.get('error') or '')[:150 if t.get('tool_calls') else ANSWER_CLIP]}")
+                said = s.get("error") or _clipped(t.get("text") or "", ARGS_CLIP if t.get("tool_calls") else ANSWER_CLIP)
+                lines.append(f"#{s['seq']} 模型（{s.get('purpose', '')}）：" + (
+                    EXPIRED if s.get("expired") else f"调用 {names}；{said}"))
             elif s["kind"] == "call":     # a JSON call inside the turn (new_goal's split, ...)
                 lines.append(f"#{s['seq']} 模型（{s.get('purpose', '')}）："
-                             f"{s.get('error') or '结构化输出'}")
+                             f"{EXPIRED if s.get('expired') else s.get('error') or '结构化输出'}")
             elif s["kind"] == "reject":
-                lines.append(f"#{s['seq']} 被拒绝的回复：{s.get('reason', '')}")
+                lines.append(f"#{s['seq']} 被拒绝的回复：{EXPIRED if s.get('expired') else s.get('reason', '')}")
+            elif s.get("expired") or "result" not in s:
+                lines.append(f"#{s['seq']} 工具 {s.get('name', '')}：{EXPIRED}")
             else:
-                r = s["result"]
-                mark = "（出错）" if r.get("error") else ""
-                lines.append(f"#{s['seq']} 工具 {s['name']}{mark}：{_dump(s['args'])[:150]} → "
-                             f"{r.get('content', '')[:200]}")
+                r, got = s["result"], s["result"].get("content", "")
+                mark = f"（出错：{r['error']}）" if r.get("error") else ""
+                lines.append(f"#{s['seq']} 工具 {s['name']}{mark}：{_clipped(_dump(s['args']), ARGS_CLIP)} → "
+                             f"{got if r.get('error') else _clipped(got, RESULT_CLIP)}")
         return _clip("\n".join(lines), a.offset)
+
+    # what the coder will be asked to change can be looked at before it is asked for
+    def _code_read(self) -> None:
+        if self.code_reads >= MAX_CODE_READS:
+            raise _ToolError(f"这一轮查代码的次数用完了（最多 {MAX_CODE_READS} 次）")
+        self.code_reads += 1
+
+    def search_code(self, args: dict) -> str:
+        a = _SearchCodeArgs.model_validate(args)
+        self._code_read()
+        return _clip(self.deps.code.search(a.words, a.under))
+
+    def read_code(self, args: dict) -> str:
+        a = _ReadCodeArgs.model_validate(args)
+        self._code_read()
+        try:
+            return _clip(self.deps.code.read(a.path, a.line), 0, PACK_CLIP)
+        except LookupError:
+            raise _ToolError(f"没有这个文件，或者不开放给你看：{a.path}。先用 search_code 找") from None
 
     def read_pack(self, args: dict) -> str:
         a = _PackArgs.model_validate(args)
@@ -969,8 +1103,9 @@ class ImproverRun:
                   "以前自动改的，rollback = 撤回后的值，默认 = 没设过。结构设置（H3、H8–H12）后面写着"
                   "类型、能填什么，以及「要你批准」（学习者批准后才生效）或「自动」（通过比较后就生效）。")]
 
-        # a round only about the assistant's answers can only measure the assistant's keys
-        only_assistant = bool(self.cases.problem) and all(c.kind == "assistant" for c in self.cases.problem)
+        # a round only about the assistant's answers: the writer's settings are listed when asked for (dim)
+        answers = bool(self.cases.problem) and all(c.kind == "assistant" for c in self.cases.problem)
+        brief, short = answers and a.dim is None, answers and a.tool is None
 
         def row(name: str, doc: str, default: Any, shape: str = "") -> str:
             cur = d.base_pack.values.get(name)
@@ -989,7 +1124,7 @@ class ImproverRun:
         for k in KEYS:
             if not _editable(k) or (a.dim and k.dim != a.dim):
                 continue
-            if only_assistant and (k.name.split(".")[1] != "assistant" or (a.dim is None and k.dim != "H1")):
+            if brief and (k.name.split(".")[1] != "assistant" or k.dim != "H1"):
                 continue
             if k.dim != prev:
                 if prev in extra:
@@ -998,38 +1133,30 @@ class ImproverRun:
                     lines.append(_DIM_HEAD[k.dim]())
                 prev = k.dim
             lines.append(row(k.name, k.doc, d.defaults.get(k.name), _shape(k)))
-        if prev in extra and not only_assistant:
+        if prev in extra and not brief:
             lines += extra.pop(prev)()
-        if a.dim in (None, "H12") and not only_assistant:
+        if a.dim in (None, "H12") and not brief:
             lines += self._forged_rows("H12", row)
         if a.dim in (None, "H2"):
             lines.append("H2 工具说明：")
-            if not only_assistant:
-                texts = deep_tool_texts()
-                for tool, targs in TOOLS["deep"].items():
-                    for name in (h2_key("deep", tool), *(h2_key("deep", tool, x) for x in targs)):
-                        lines.append(row(name, "工具说明" if name.count(".") == 2 else "参数说明",
-                                         texts.get(name, "（没有说明）")))
-                for tool in self._forged().get("deep", ()):
-                    targs = self.forged_args.get(tool, ())
-                    for name in (h2_key("deep", tool), *(h2_key("deep", tool, x) for x in targs)):
-                        if key_of(name) is None:
-                            continue
-                        what = "自己造的工具的说明" if name.count(".") == 2 else "自己造的工具的参数说明"
-                        lines.append(row(name, what, self.forged_docs.get(name, "（没有说明）")))
-            texts = assistant_tool_texts()
-            brief = only_assistant and a.tool is None
-            if brief:
-                lines.append("（没改过的参数说明没列出来：read_pack 给 dim=H2 和 tool=工具名 就能看这个工具的全部说明）")
-            for tool, targs in TOOLS["assistant"].items():
-                if a.tool not in (None, tool):
+            if short:
+                lines.append("（没改过的参数说明没列出来：dim=H2 和 tool=工具名 就能看这个工具的全部说明）")
+            for agent, texts, whose in (("deep", {**deep_tool_texts(), **self.forged_docs}, ""),
+                                        ("assistant", assistant_tool_texts(), "助手的")):
+                if brief and agent == "deep":
                     continue
-                for name in (h2_key("assistant", tool),
-                             *(h2_key("assistant", tool, x) for x in targs
-                               if not brief or h2_key("assistant", tool, x) in d.base_pack.values)):
-                    what = "助手的工具说明" if name.count(".") == 2 else "助手的参数说明"
-                    lines.append(row(name, what, texts.get(name, "（没有说明）")))
-        if a.dim in (None, "H7") and not only_assistant:
+                own = self._forged().get(agent, ()) if agent == "deep" else ()
+                for tool, targs in {**TOOLS[agent], **{x: self.forged_args.get(x, ()) for x in own}}.items():
+                    if a.tool not in (None, tool):
+                        continue
+                    for name in (h2_key(agent, tool), *(h2_key(agent, tool, x) for x in targs)):
+                        if key_of(name) is None or (short and name.count(".") > 2
+                                                    and name not in d.base_pack.values):
+                            continue
+                        what = "工具说明" if name.count(".") == 2 else "参数说明"
+                        mark = "自己造的工具的" + what.removeprefix("工具") if tool in own else whose + what
+                        lines.append(row(name, mark, texts.get(name, "（没有说明）")))
+        if a.dim in (None, "H7") and not brief:
             lines.append(f"H7 讲解规则（教学规范 v{d.base_spec.version}；只有「可以改」的能改或删，"
                          "其余是学习者自己的、待他确认的或基本约束）：")
             lines += [f"- {i.item_id}｜{i.scope}｜{'可以改' if rsi_may_change(i) else '不能改'}"
@@ -1038,6 +1165,8 @@ class ImproverRun:
             lines += [f"- {p}「{PARAM_ZH[p]}」｜{PARAM_DOCS[p]}｜现在：{getattr(d.base_spec.params, p)}"
                       f"｜{'学习者自己定的，不能改' if p in d.base_spec.user_params else '可以改'}"
                       for p in RepParams.model_fields]
+        if brief:
+            lines.append("没列出来的：写页面的设置（H2.deep、H3–H5、H7–H9、H11、H12）和助手的 H3–H5，用 dim 看。")
         if len(lines) == 1:
             lines.append(f"{a.dim}：现在没有你能改的设置。")
         return _clip("\n".join(lines), a.offset, PACK_CLIP)
@@ -1046,17 +1175,17 @@ class ImproverRun:
         """Every changeable setting that is not at its default, whatever part is being read: a cause in a part he did
         not ask for would otherwise stay unseen."""
         d, out = self.deps, []
-        only_assistant = bool(self.cases.problem) and all(c.kind == "assistant" for c in self.cases.problem)
-        texts = {**({} if only_assistant else deep_tool_texts()), **assistant_tool_texts()}
+        texts = {**deep_tool_texts(), **assistant_tool_texts()}
         static = {k.name for k in KEYS if _editable(k)}
+        closed = {k.name for k in KEYS} - static
         for name, value in d.base_pack.values.items():
             default = d.defaults.get(name, texts.get(name))
-            if (name not in static and name not in texts) or value == default:
-                continue
-            if only_assistant and name.split(".")[1] != "assistant":
+            if (name not in static and name not in texts and key_of(name) is None) or value == default:
                 continue
             was = "（没有固定值）" if default is None else _clipped(_dump(default), 80)
-            out.append(f"- {name}｜现在：{_clipped(_dump(value), 200)}{_whose(value)}｜默认：{was}")
+            src = d.sources.get(name, "默认")
+            out.append(f"- {name}｜现在：{_clipped(_dump(value), 200)}{_whose(value)}｜默认：{was}｜来源 {src}"
+                       + ("（不能改）" if src == "user" or name in closed else ""))
         return [f"和默认不一样的设置（{len(out)} 项，不管这次看的是哪一类；全文用 dim 看）：", *out, "这次要看的设置："] if out else []
 
     def _forged_rows(self, dim: Literal["H3", "H12"], row: Callable[..., str]) -> list[str]:
@@ -1532,16 +1661,18 @@ class ImproverRun:
         off = {"type": "integer", "minimum": 0, "description": "从第几个字开始读（结果太长时用）"}
         specs: list[tuple[ToolSpec, Callable[[dict], str]]] = [
             (_spec("read_signals", "看这一轮要处理的反馈（每条带 signal: id）、要重放的段（case id，"
-                   "以及写它的执行记录 trace: id），和用不上的反馈及原因。", {}), self.read_signals),
+                   "以及写它的执行记录 trace: id），和用不上的反馈及原因。", {"offset": off}), self.read_signals),
             (_spec("read_trace", "读一次运行的执行记录：不给 seq 时是每一步的摘要（模型调用了什么工具、"
-                   "工具返回了什么）；给 seq 时是那一步的完整请求或结果。结果太长时用 offset 接着读。",
-                   {"run_id": {"type": "string"}, "seq": {"type": "integer", "minimum": 1},
+                   "工具返回了什么），还列出这次对话更早的几轮、同一件事里的其他执行记录（准备、自查、配图、重写）、"
+                   "模型拿到的资料和那一页的保存记录；给 seq 时是那一步的完整请求或结果。结果太长时用 offset 接着读。",
+                   {"run_id": {"type": "string"},
+                    "seq": {"type": "integer", "minimum": 0, "description": "第几步；0 是这次运行的完整输入"},
                     "offset": off}, ("run_id",)), self.read_trace),
             (_spec("read_pack", "看手册包里你能改的设置：现在的值、默认值和来源（user 是学习者自己设的，"
                    "不能改），结构设置的类型、能填什么和要不要批准，以及讲解规则（H7）的条目。"
                    "可以只看一类（dim）。",
                    {"dim": {"type": "string", "enum": list(get_args(PackDim))},
-                    "tool": {"type": "string", "description": "dim=H2 时只看这一个助手工具的说明和它每个参数的说明"},
+                    "tool": {"type": "string", "description": "dim=H2 时只看这一个工具的说明和它每个参数的说明"},
                     "offset": off}), self.read_pack),
             (_spec("read_experience", "查改动经验与近期失败变异账本（failed_mutations）。search 按 query 跨对象查问题，不给关键词看最近档案；"
                    "object 按 object_id 看这处改过什么及对比摘要；change/round 按 change_id/round_id "
@@ -1595,6 +1726,14 @@ class ImproverRun:
                 ("candidate",), "draft"), self.run_evals))
 
         if self.patch_offered:
+            specs.append((_spec("search_code", "在产品代码里找一段文字（原样匹配，不分大小写），返回文件、行号和那一行。只包括代码修改能改的那些业务代码。"
+                                f"和 read_code 合起来一轮最多 {MAX_CODE_READS} 次，怀疑是程序缺陷时再用。",
+                                {"words": {"type": "string", "description": "要找的文字，例如工具名、报错里的话、函数名"},
+                                 "under": {"type": "string", "description": "只在路径这样开头的文件里找，例如 src/evowiki/wikiapp/"}},
+                                ("words",)), self.search_code))
+            specs.append((_spec("read_code", "读一个产品代码文件，从第 line 行开始的一段；文件长时先列出里面的函数和类在第几行。",
+                                {"path": {"type": "string", "description": "search_code 返回的路径"},
+                                 "line": {"type": "integer", "minimum": 1}}, ("path",)), self.read_code))
             specs.append((_spec(
                 "propose_patch", "提一个代码修改请求：程序有缺陷，或者学习者要的能力产品根本没有（写页面和助手都算），"
                 "任何设置都改不了时用。goal 写要解决的问题、已诊断的根因和修复方向，title 是给学习者看的 2–16 字标题，"
@@ -1657,8 +1796,8 @@ def _opening(user_id: str, cases: CaseSet, deps: ImproverDeps) -> str:
     return (f"学习者 {user_id}，这一轮（{deps.round_id}）有 {len(deps.signals)} 条反馈、"
             f"{len(cases.problem)} 段出问题的输入和 {len(cases.anchors)} 段范例。"
             f"问题：{cases.finding or '（没有归到一类）'}。"
-            + ("这一轮的反馈都是助手的回答，能改的是助手的设置（H1.assistant、H2.assistant.<工具> 以及 H3/H4/H5，以 read_pack 为准），"
-               "设置改不了而你有 propose_patch 时就用它。"
+            + ("这一轮的反馈都是助手的回答。助手能让写页面的 agent 配图、改写，所以根因也可能在写页面的设置里；"
+               "这里的重放只重新生成助手的回答，写页面的设置改了有没有用，重放看不出来。"
                if cases.problem and all(c.kind == "assistant" for c in cases.problem) else "")
             + "先调用 read_signals。")
 

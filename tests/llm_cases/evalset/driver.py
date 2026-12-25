@@ -373,6 +373,13 @@ class Trial:
             raise Harness(f"hand edit: {r.status_code} {r.text[:300]}")
         self.rec["steps"].append({"hand_edit": pid, "section": sec["id"], "append": s["append"]})
 
+    def lecture(self, title: str) -> None:
+        """He pressed 讲课 on the page."""
+        pid = self.page_id(title)
+        r = self.http.post(f"/wiki/pages/{pid}/lecture", timeout=httpx.Timeout(PAGE_WAIT_S))
+        self._require(r, "lecture")
+        self.rec["steps"].append({"lecture": pid, "beats": len(r.json()["beats"])})
+
     def organize(self, title: str) -> None:
         pid = self.page_id(title)
         t0 = time.monotonic()
@@ -449,6 +456,8 @@ class Trial:
                     self.hand_edit(s["hand_edit"])
                 elif "organize" in s:
                     self.organize(s["organize"])
+                elif "lecture" in s:
+                    self.lecture(s["lecture"])
                 elif s.get("new_session"):
                     self.session = None
                     self.seq_read = 0
